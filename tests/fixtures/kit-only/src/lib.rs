@@ -1,3 +1,6 @@
+#[cfg(all(test, not(feature = "fast")))]
+extern crate gpui_kit as gpui;
+
 use gpui_kit::{Action, App, IntoElement, ParentElement, RenderOnce, Window, div};
 
 #[derive(Action, Clone, PartialEq, Default, Debug)]
@@ -26,6 +29,12 @@ mod tests {
         let counter = cx.new(|_| 1_u32);
         counter.update(cx, |counter, _| *counter += 1);
         assert_eq!(counter.read_with(cx, |counter, _| *counter), 2);
+    }
+
+    #[gpui_kit::test]
+    async fn async_test_uses_the_active_scheduler(cx: &mut TestAppContext) {
+        let counter = cx.new(|_| 7_u32);
+        assert_eq!(counter.read_with(cx, |counter, _| *counter), 7);
     }
 
     #[test]

@@ -114,9 +114,14 @@ pub use kit_macros::derive_inspector_reflection;
 pub use kit_macros::{
     Action, AppContext, IntoElement, Render, VisualContext, bench, border_style_methods,
     box_shadow_style_methods, cursor_style_methods, margin_style_methods, overflow_style_methods,
-    padding_style_methods, position_style_methods, property_test, register_action, style_helpers,
-    test, visibility_style_methods,
+    padding_style_methods, position_style_methods, register_action, style_helpers,
+    visibility_style_methods,
 };
+// Native GPUI's session executor differs from the snapshot test harness.
+// Use its own test attributes via the glob above. Kit-only tests on this
+// backend must bind the absolute path with `extern crate gpui_kit as gpui;`.
+#[cfg(feature = "gpui-fast")]
+pub use kit_macros::{property_test, test};
 
 #[doc(hidden)]
 pub use crate as gpui;
