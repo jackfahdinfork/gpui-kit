@@ -416,6 +416,7 @@ pub(super) fn text_size_ranges(
 ///
 /// All text in TextView (including the CodeBlock) used this for text rendering.
 pub(super) struct Inline {
+    source_lines: Vec<(Range<usize>, Range<usize>)>,
     text: SharedString,
     links: Rc<Vec<(Range<usize>, LinkMark)>>,
     highlights: Vec<(Range<usize>, InlineHighlight)>,
@@ -927,6 +928,7 @@ impl Inline {
             .unwrap_or_default();
 
         Self {
+            source_lines: Vec::new(),
             links: Rc::new(links),
             highlights,
             text: text.clone(),
@@ -947,6 +949,11 @@ impl Inline {
             link_targets: Vec::new(),
             state,
         }
+    }
+
+    pub(super) fn source_lines(mut self, lines: Vec<(Range<usize>, Range<usize>)>) -> Self {
+        self.source_lines = lines;
+        self
     }
 
     /// Use the resolved style captured by a deferred parent layout.
@@ -1548,7 +1555,7 @@ impl Element for Inline {
         self.styled_text
             .prepaint(id, inspector_id, bounds, &mut (), window, cx);
         self.report_to_editor();
-        if let Some((ranges, geometry)) = &self.code_decoration_geometry {
+        if !self.source_lines.is_empty() || self.code_decoration_geometry.is_some() {
             let layout = PaintedSelectionLayout::new(self.styled_text.layout());
             let visual_rows = |range: &Range<usize>| {
                 let start = layout.position_for_index(range.start)?;
@@ -1560,7 +1567,14 @@ impl Element for Inline {
                     size(bounds.size.width, end.y - start.y + layout.line_height),
                 ))
             };
-            *geometry.borrow_mut() = ranges.iter().map(visual_rows).collect();
+            for (source, rendered) in &self.source_lines {
+                if let Some(rows) = visual_rows(rendered) {
+                    super::navigation::report_source_bounds(source.clone(), rows);
+                }
+            }
+            if let Some((ranges, geometry)) = &self.code_decoration_geometry {
+                *geometry.borrow_mut() = ranges.iter().map(visual_rows).collect();
+            }
         }
 
         // Report this element's laid-out extent so an ancestor TextView with
@@ -2613,7 +2627,7 @@ mod row_selection_tests {
                         let y = origin.y + line_height * (row as f32 + 0.5);
                         let before = point(origin.x - px(4.), y);
                         let after = point(origin.x + px(wrap_width + 40.), y);
-                        let expected = text[range.clone()].trim_end_matches('\n');
+                        let expected = text[range].trim_end_matches('\n');
                         for (start, end) in [(before, after), (after, before)] {
                             for selection in [
                                 project_selection(text, &layout, None, start, end),

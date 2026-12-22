@@ -511,6 +511,25 @@ impl TextViewState {
         }
     }
 
+    /// Opt in to source metadata without changing the source. Enable before presenting the view.
+    pub fn set_source_tracking(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.markdown_extensions.tracks_source() == enabled {
+            return;
+        }
+        self.set_markdown_extensions(
+            Arc::new((*self.markdown_extensions).clone().source_tracking(enabled)),
+            cx,
+        );
+    }
+
+    /// Metadata from the last committed parse, which may trail requested text.
+    pub fn source_snapshot(&self) -> Option<super::navigation::MarkdownSourceSnapshot> {
+        Some(super::navigation::MarkdownSourceSnapshot::new(
+            self.parsed_content.document.source.clone(),
+            self.parsed_content.source_syntax.clone()?,
+        ))
+    }
+
     /// Return the selected text, in the view's [`SelectionFormat`].
     pub fn selected_text(&self) -> String {
         self.selected_text_in(None)
@@ -636,7 +655,11 @@ impl TextViewState {
             self.selection_adapter.clear_copy_projections(cx);
             self.parsed_content.document.clear_selection();
         }
-        let parse_synchronously = !append && text.len() <= MAX_SYNC_FULL_REPLACE_BYTES;
+        // Tracked source documents also build syntax metadata. Keep that work
+        // on the existing parser worker, including initial configuration changes.
+        let parse_synchronously = !append
+            && text.len() <= MAX_SYNC_FULL_REPLACE_BYTES
+            && !self.markdown_extensions.tracks_source();
         let update_options = UpdateOptions {
             revision: self.revision,
             append,
@@ -1571,6 +1594,7 @@ pub(crate) struct ParsedContent {
     /// The document's link definitions by identifier, which its reference
     /// links resolve through; `None` when it defines none.
     pub(crate) link_refs: Option<Arc<HashMap<SharedString, LinkMark>>>,
+    pub(crate) source_syntax: Option<Arc<super::navigation::MarkdownSourceData>>,
 }
 
 struct UpdateFuture {
@@ -1768,6 +1792,18 @@ fn parse_content(
         TextViewFormat::Html => format::html::parse(&source, &mut node_cx),
     }?;
 
+    content.source_syntax = node_cx.source_syntax.take().map(|next| {
+        Arc::new(if options.append {
+            super::navigation::MarkdownSourceData::append(
+                content.source_syntax.as_deref(),
+                next,
+                node_cx.offset,
+            )
+        } else {
+            next
+        })
+    });
+
     if options.append {
         // The appended text defines a footnote, whose references may come
         // before it.
@@ -1824,6 +1860,7 @@ fn parse_whole_append(
         }
     }
     content.document = document;
+    content.source_syntax = node_cx.source_syntax.map(Arc::new);
     // The whole source was parsed, so these are all the document's definitions.
     content.link_refs = node_cx.link_refs;
     Ok(content)
@@ -2920,6 +2957,35 @@ mod tests {
         state.read_with(cx, |state, _| {
             assert_eq!(state.selected_source_range(), None);
         });
+    }
+
+    #[test]
+    fn streamed_footnotes_refresh_the_whole_source_outline() {
+        let mut options = UpdateOptions {
+            revision: 1,
+            pending_text: "# First\n\nSee [^1].\n\n[^1]: Note".into(),
+            append: false,
+            mode: ParseMode::Replace,
+            markdown_extensions: Arc::new(MarkdownExtensions::default().source_tracking(true)),
+        };
+        let content = parse_content(TextViewFormat::Markdown, ParsedContent::default(), &options)
+            .expect("initial footnote");
+        assert!(content.document.parses_whole());
+        options.revision += 1;
+        options.pending_text = "\n\n## Second".into();
+        options.append = true;
+        options.mode = ParseMode::Compatible;
+        let content = parse_content(TextViewFormat::Markdown, content, &options).expect("append");
+        let snapshot = crate::text::MarkdownSourceSnapshot::new(
+            content.document.source,
+            content.source_syntax.expect("source tracking enabled"),
+        );
+        assert_eq!(snapshot.headings().len(), 2);
+        assert_eq!(snapshot.headings()[1].label(), "Second");
+        assert_eq!(
+            &snapshot.source()[snapshot.headings()[1].source_range()],
+            "## Second"
+        );
     }
 
     #[test]

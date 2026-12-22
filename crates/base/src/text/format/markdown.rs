@@ -591,6 +591,9 @@ fn push_collapsed_white_space(collapsed: &mut String, text: &str) {
 
 fn parse_table_row(source: &str, table: &mut Table, node: &mdast::TableRow, cx: &mut NodeContext) {
     let mut row = TableRow::default();
+    if cx.markdown_extensions.tracks_source() {
+        row.span = new_span(node.position.clone(), cx);
+    }
     node.children.iter().for_each(|c| {
         match c {
             Node::TableCell(cell) => {
@@ -1650,6 +1653,10 @@ fn html_block_div(node: &Node) -> Option<HtmlBlockDiv> {
 }
 
 fn ast_to_document(source: &str, mut root: mdast::Node, cx: &mut NodeContext) -> ParsedDocument {
+    cx.source_syntax = cx
+        .markdown_extensions
+        .tracks_source()
+        .then(|| crate::text::navigation::MarkdownSourceData::parse(&root, source, cx.offset));
     let mut definitions = BTreeMap::new();
     collect_definitions(&root, &mut definitions);
     for (identifier, definition) in definitions {

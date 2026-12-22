@@ -332,6 +332,10 @@ pub struct TextView {
     task_toggle_handler: Option<Arc<TaskToggleHandlerFn>>,
     image_source: Option<Arc<ImageSourceFn>>,
     reveal_handler: Option<Rc<RevealHandlerFn>>,
+    source_layout_handler: Option<(
+        u64,
+        Rc<dyn Fn(super::MarkdownSourceLayout, &mut Window, &mut App)>,
+    )>,
     markdown_extensions: Arc<MarkdownExtensions>,
     motion: Option<TextViewMotion>,
     selection_change_handler: Option<Rc<SelectionChangeHandlerFn>>,
@@ -516,6 +520,7 @@ impl TextView {
             task_toggle_handler: None,
             image_source: None,
             reveal_handler: None,
+            source_layout_handler: None,
             markdown_extensions: Arc::default(),
             motion: None,
             selection_change_handler: None,
@@ -549,6 +554,7 @@ impl TextView {
             task_toggle_handler: None,
             image_source: None,
             reveal_handler: None,
+            source_layout_handler: None,
             markdown_extensions: Arc::default(),
             motion: None,
             selection_change_handler: None,
@@ -582,6 +588,7 @@ impl TextView {
             task_toggle_handler: None,
             image_source: None,
             reveal_handler: None,
+            source_layout_handler: None,
             markdown_extensions: Arc::default(),
             motion: None,
             selection_change_handler: None,
@@ -871,6 +878,17 @@ impl TextView {
         F: Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static,
     {
         self.reveal_handler = Some(Rc::new(handler));
+        self
+    }
+
+    /// Observe source geometry for this rendering only. Offscreen renderings
+    /// sharing its state do not invoke the handler unless independently opted in.
+    /// The callback runs after child prepaint; defer application state updates.
+    pub fn on_source_layout<F>(mut self, view_id: u64, handler: F) -> Self
+    where
+        F: Fn(super::MarkdownSourceLayout, &mut Window, &mut App) + 'static,
+    {
+        self.source_layout_handler = Some((view_id, Rc::new(handler)));
         self
     }
 
@@ -1239,7 +1257,21 @@ impl Element for TextView {
         // line spans when `max_lines` is set, and table cells look for the
         // selection anchor.
         GlobalState::global(cx).push_text_view_state(state.clone());
-        request_layout.element.prepaint(window, cx);
+        if let Some((view_id, handler)) = &self.source_layout_handler {
+            let document = state.read(cx).source_snapshot();
+            let blocks = super::navigation::collect_geometry(|| {
+                request_layout.element.prepaint(window, cx);
+            });
+            if let Some(document) = document {
+                handler(
+                    super::MarkdownSourceLayout::new(document, *view_id, bounds, blocks),
+                    window,
+                    cx,
+                );
+            }
+        } else {
+            request_layout.element.prepaint(window, cx);
+        }
         GlobalState::global(cx).pop_text_view_state();
 
         let mut clip_bottom = None;

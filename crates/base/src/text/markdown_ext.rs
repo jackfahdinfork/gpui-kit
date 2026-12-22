@@ -256,6 +256,7 @@ impl PartialEq for MarkdownNode {
 #[derive(Clone, Default)]
 pub struct MarkdownExtensions {
     enable_mdx: bool,
+    source_tracking: bool,
     enable_frontmatter: bool,
     disable_raw_html: bool,
     block_parsers: Vec<Arc<MarkdownBlockParserFn>>,
@@ -275,6 +276,17 @@ fn same_keys<K: std::hash::Hash + Eq, V, W>(a: &HashMap<K, V>, b: &HashMap<K, W>
 }
 
 impl MarkdownExtensions {
+    /// Retain optional source constructs with the existing Markdown parse.
+    pub fn source_tracking(mut self, enabled: bool) -> Self {
+        self.source_tracking = enabled;
+        self.bump_revision();
+        self
+    }
+
+    pub(crate) fn tracks_source(&self) -> bool {
+        self.source_tracking
+    }
+
     /// Identifies the parser configuration for document reuse.
     ///
     /// Defaults to `0`. Registration shape (feature flags, parser and renderer
@@ -454,7 +466,8 @@ impl MarkdownExtensions {
     /// expression is invisible here and needs a distinct
     /// [`Self::parser_revision`].
     pub(crate) fn has_same_parser_configuration(&self, other: &Self) -> bool {
-        self.parser_revision == other.parser_revision
+        self.source_tracking == other.source_tracking
+            && self.parser_revision == other.parser_revision
             && (self.parser_revision != 0
                 || (self.block_parser_types == other.block_parser_types
                     && self.inline_parser_types == other.inline_parser_types))

@@ -2461,6 +2461,7 @@ impl Table {
             children: rows
                 .into_iter()
                 .map(|row| TableRow {
+                    span: None,
                     children: row
                         .into_iter()
                         .map(|children| TableCell {
@@ -2595,6 +2596,7 @@ impl From<mdast::AlignKind> for ColumnumnAlign {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TableRow {
+    pub span: Option<Span>,
     pub children: Vec<TableCell>,
 }
 
@@ -2938,7 +2940,21 @@ impl CodeBlock {
             node_cx.link_click_handler.clone(),
         )
         .range_backgrounds(node_cx.range_backgrounds(leaf_key).to_vec())
-        .reveal(node_cx.reveal_at(leaf_key, 0, self.code().len()));
+        .reveal(node_cx.reveal_at(leaf_key, 0, self.code().len()))
+        .source_lines(if node_cx.markdown_extensions.tracks_source() {
+            let code = self.code();
+            let mut offset = 0;
+            code.split_inclusive('\n')
+                .filter_map(|line| {
+                    let range = offset..offset + line.len();
+                    offset = range.end;
+                    source_range_for_segments(&self.source_segments, range.clone())
+                        .map(|source| (source, range))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        });
         if let Some(mut presentation) = node_cx
             .render
             .code_block_presentation
@@ -3114,6 +3130,7 @@ impl DocumentRenderConfig {
 /// A context for rendering nodes, contains link references.
 #[derive(Default, Clone)]
 pub(crate) struct NodeContext {
+    pub(crate) source_syntax: Option<super::navigation::MarkdownSourceData>,
     /// The byte offset of the node in the original markdown text.
     /// Used for incremental updates.
     pub(crate) offset: usize,
@@ -4760,7 +4777,19 @@ impl BlockNode {
                         |this, color| this.hover(|this| this.bg(color)),
                     )
                     .children(cells)
-                    .into_any_element(),
+                    .map(|element| {
+                        if node_cx.markdown_extensions.tracks_source()
+                            && let Some(span) = row.span
+                        {
+                            super::navigation::SourceBlockElement {
+                                element: element.into_any_element(),
+                                source_range: span.start..span.end,
+                            }
+                            .into_any_element()
+                        } else {
+                            element.into_any_element()
+                        }
+                    }),
             );
         }
         rows
@@ -4775,7 +4804,7 @@ impl BlockNode {
     ) -> AnyElement {
         let mb = block_gap(&options, &node_cx.render.style);
 
-        match self {
+        let element = match self {
             BlockNode::Root {
                 children,
                 align,
@@ -5065,6 +5094,21 @@ impl BlockNode {
 
                 div().into_any_element()
             }
+        };
+        if node_cx.markdown_extensions.tracks_source()
+            && let Some(span) = self.span()
+            && !matches!(
+                self,
+                BlockNode::Definition { .. } | BlockNode::Break { .. } | BlockNode::Unknown
+            )
+        {
+            super::navigation::SourceBlockElement {
+                element,
+                source_range: span.start..span.end,
+            }
+            .into_any_element()
+        } else {
+            element
         }
     }
 }
@@ -6404,6 +6448,7 @@ mod tests {
             .push(InlineNode::new(code).marks(vec![(0..code.len(), TextMark::default().code())]));
         let table = Table {
             children: vec![TableRow {
+                span: None,
                 children: vec![TableCell {
                     children: paragraph,
                     width: None,
@@ -6461,6 +6506,7 @@ mod tests {
         }));
         let table = Table {
             children: vec![TableRow {
+                span: None,
                 children: vec![TableCell {
                     children: paragraph,
                     width: None,
@@ -7054,9 +7100,11 @@ mod tests {
         let table = Table {
             children: vec![
                 TableRow {
+                    span: None,
                     children: vec![cell("Name"), cell("Age")],
                 },
                 TableRow {
+                    span: None,
                     children: vec![cell("Alice"), cell("30")],
                 },
             ],
@@ -7107,7 +7155,10 @@ mod tests {
         Table {
             children: rows
                 .into_iter()
-                .map(|children| TableRow { children })
+                .map(|children| TableRow {
+                    children,
+                    span: None,
+                })
                 .collect(),
             column_aligns,
             span: None,
