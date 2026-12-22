@@ -1300,15 +1300,12 @@ mod tests {
                 }
             });
             if rows > 10 {
-                // The state hands the row put in no hint. GPUI Fast gives it the
-                // list's uniform height, so the list knows at once that it is
-                // still at its end; the default backend leaves it with no
-                // height until it is laid out, so the list cannot yet tell.
-                let at_end = cfg!(feature = "gpui-fast").then_some(true);
+                // Both pinned runtimes carry the uniform height into a splice,
+                // so the list already knows it is still at the end.
                 cx.update(|_, cx| {
                     state.update(cx, |state, cx| {
                         assert!(state.splice(in_view..in_view, 1, cx));
-                        assert_eq!(state.list_state.is_scrolled_to_end(), at_end);
+                        assert_eq!(state.list_state.is_scrolled_to_end(), Some(true));
                     })
                 });
                 draw(cx);

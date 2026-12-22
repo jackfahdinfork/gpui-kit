@@ -1678,6 +1678,10 @@ mod tests {
             _ = window.draw(cx);
         });
 
+        // The probes below paint different rows at the same origin. Keep
+        // pointer selection out of this keyboard and callback-order test.
+        cx.simulate_mouse_move(point(px(600.), px(400.)), None, Modifiers::default());
+
         let action_width = Rc::new(Cell::new(None));
         let plain_width = Rc::new(Cell::new(None));
         let global_width = Rc::new(Cell::new(None));
@@ -1728,6 +1732,8 @@ mod tests {
         );
 
         cx.update(|window, cx| {
+            // Restore the command view's dispatch tree after the isolated probes.
+            window.draw(cx).clear(cx);
             state.update(cx, |state, cx| {
                 state.set_query("needle", window, cx);
                 state.set_query("needle", window, cx);

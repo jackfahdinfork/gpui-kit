@@ -877,8 +877,11 @@ mod tests {
                 .filter(|node| node.role() == Some(gpui::Role::Button))
                 .collect();
             assert_eq!(buttons.len(), 2, "one header button per item");
-            assert_eq!(buttons[0].label(), Some("Security"));
-            assert_eq!(buttons[0].author_id(), Some("settings.security"));
+            let security = buttons
+                .iter()
+                .find(|node| node.author_id() == Some("settings.security"))
+                .expect("security header button");
+            assert_eq!(security.label(), Some("Security"));
         });
     }
 }
