@@ -18,6 +18,23 @@ use gpui::{
 use gpui_base::{TextSelection, TextSelectionScopeId, motion::Presence};
 use std::{any::TypeId, cell::Cell, rc::Rc};
 
+#[cfg(not(feature = "gpui-fast"))]
+use gpui::{NativeOverlayInput, native_overlay};
+
+// Fast has no native child-window input routing. Keep its ordinary GPUI layers.
+#[cfg(feature = "gpui-fast")]
+#[derive(Clone, Copy)]
+enum NativeOverlayInput {
+    Modal,
+    Region,
+    Passive,
+}
+
+#[cfg(feature = "gpui-fast")]
+fn native_overlay(child: impl IntoElement, _: NativeOverlayInput) -> impl IntoElement {
+    child
+}
+
 // Match ShellRoot's toast layer: action results remain above content overlays
 // and popups, while tooltips keep their higher priority.
 const NOTIFICATION_PRIORITY: usize = gpui_base::POPUP_PRIORITY + 1;
@@ -381,13 +398,18 @@ impl WindowState {
             sheet.selection_scope = active_sheet.selection_scope;
 
             let size = sheet.size;
-
-            return Some(
+            let input = if sheet.has_overlay() {
+                NativeOverlayInput::Modal
+            } else {
+                NativeOverlayInput::Region
+            };
+            return Some(native_overlay(
                 div()
                     .relative()
                     .child(sheet)
                     .on_prepaint(move |_, _, cx| root.update(cx, |r, _| r.sheet_size = Some(size))),
-            );
+                input,
+            ));
         }
 
         None
@@ -1073,10 +1095,19 @@ impl Render for WindowState {
             .absolute()
             .inset_0()
             .child(WindowStateLayers { root: cx.entity() })
-            .child(self.touch_selection_overlay.clone())
-            .child(self.tooltip_overlay.clone())
+            .child(native_overlay(
+                self.touch_selection_overlay.clone(),
+                NativeOverlayInput::Region,
+            ))
+            .child(native_overlay(
+                self.tooltip_overlay.clone(),
+                NativeOverlayInput::Passive,
+            ))
             .child(self.tooltip_press_listener(cx))
-            .child(self.native_menu_overlay.clone())
+            .child(native_overlay(
+                self.native_menu_overlay.clone(),
+                NativeOverlayInput::Region,
+            ))
     }
 }
 
@@ -1093,12 +1124,26 @@ struct WindowStateLayers {
 impl RenderOnce for WindowStateLayers {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let root = self.root;
+        // Exit animations remain visible after their dialog releases input.
+        let dialog_input = if root
+            .read(cx)
+            .active_dialogs
+            .iter()
+            .any(|dialog| !dialog.closing)
+        {
+            NativeOverlayInput::Modal
+        } else {
+            NativeOverlayInput::Passive
+        };
         div()
             .absolute()
             .inset_0()
             .debug_selector(|| "root-layers".to_string())
             .children(WindowState::sheet_layer(root.clone(), window, cx))
-            .children(WindowState::dialog_layer(&root, window, cx))
+            .children(
+                WindowState::dialog_layer(&root, window, cx)
+                    .map(|layer| native_overlay(layer, dialog_input)),
+            )
             .children(WindowState::notification_layer(&root, window, cx))
     }
 }

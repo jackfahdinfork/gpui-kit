@@ -119,6 +119,10 @@ impl Sheet {
         self
     }
 
+    pub(crate) fn has_overlay(&self) -> bool {
+        self.overlay
+    }
+
     /// Set whether the sheet should have an overlay, default is `true`.
     pub fn overlay(mut self, overlay: bool) -> Self {
         self.overlay = overlay;
