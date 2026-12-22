@@ -1,9 +1,10 @@
 use crate::input::InputState;
 use std::rc::Rc;
 
+use gpui::Focusable as _;
 use gpui::{
-    AnyElement, App, Entity, EventEmitter, InteractiveElement as _, IntoElement, KeyBinding,
-    MouseButton, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    AccessibleAction, AnyElement, App, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    KeyBinding, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     StyleRefinement, Styled, Window, actions, div, prelude::FluentBuilder as _,
 };
 
@@ -277,6 +278,17 @@ impl RenderOnce for NumberInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let disabled = self.disabled;
         let controls_right = self.controls_right;
+        // The spinbutton and its editor are separate accessibility nodes. A
+        // frame scope keeps editor actions bubbling here without claiming the
+        // editor's focus a second time when the accessibility tree is built.
+        let frame_focus = window
+            .use_keyed_state(
+                ("number-input-frame-focus", self.state.entity_id()),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
         let on_step = self.on_step.unwrap_or_else(|| {
             let state = self.state.clone();
             Rc::new(move |action, window, cx| {
@@ -386,23 +398,35 @@ impl RenderOnce for NumberInput {
         };
 
         InputBase::new(("number-input", self.state.entity_id()))
-            // The editor rendered below owns the state's focus handle. Tracking it
-            // here as well would make two painted elements claim accessibility
-            // focus in one frame (#3873); the key context above still receives
-            // the editor's Up and Down, so clicks on the frame hand focus over.
-            .on_mouse_down(MouseButton::Left, {
-                let state = self.state.clone();
-                move |_, window, cx| {
-                    if !window.default_prevented() {
-                        state.update(cx, |state, cx| state.focus(window, cx));
-                        window.prevent_default();
-                    }
-                }
-            })
+            .track_focus(&frame_focus)
             .flex()
             .items_center()
             .disabled(disabled)
             .role(Role::SpinButton)
+            .on_any_mouse_down({
+                let state = self.state.clone();
+                move |_, window, cx| {
+                    // Let child editors handle selection first. Presses on the
+                    // frame or step buttons must not focus the frame scope.
+                    if !window.default_prevented() {
+                        if !disabled
+                            && !state.read(cx).disabled
+                            && !state.read(cx).focus_handle(cx).is_focused(window)
+                        {
+                            state.update(cx, |state, cx| state.focus(window, cx));
+                        }
+                        window.prevent_default();
+                    }
+                }
+            })
+            .on_a11y_action(AccessibleAction::Focus, {
+                let state = self.state.clone();
+                move |_, window: &mut Window, cx: &mut App| {
+                    if !disabled && !state.read(cx).disabled {
+                        state.update(cx, |state, cx| state.focus(window, cx));
+                    }
+                }
+            })
             .when_some(self.accessibility_label, |this, label| {
                 this.aria_label(label)
             })
@@ -495,7 +519,6 @@ mod tests {
     use super::*;
 
     use crate::theme::Theme;
-    use gpui::Focusable as _;
     use gpui::{
         AppContext as _, Context, Element as _, Entity, Modifiers, MouseButton, Render,
         TestAppContext, VisualTestContext, accesskit, point, px,
@@ -590,17 +613,38 @@ mod tests {
     #[gpui::test]
     fn projects_the_value_range_and_step_to_accessibility(cx: &mut TestAppContext) {
         cx.update(crate::init);
-        let window = cx.add_empty_window();
+        // The frame's keyed focus scope must be built during a real render.
+        #[derive(Default)]
+        struct Probe {
+            state: Option<Entity<InputState>>,
+            node: Option<accesskit::Node>,
+        }
+        impl Render for Probe {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                if let Some(state) = &self.state {
+                    let mut node = accesskit::Node::new(Role::SpinButton);
+                    NumberInput::new(state)
+                        .accessibility_id("cart.quantity")
+                        .render(window, cx)
+                        .into_element()
+                        .write_a11y_info(&mut node);
+                    self.node = Some(node);
+                }
+                div()
+            }
+        }
+        let (probe, window) = cx.add_window_view(|_, _| Probe::default());
         window.update(|window, cx| {
             cx.set_global(Theme::default());
             let render_node = |state: &Entity<InputState>, window: &mut Window, cx: &mut App| {
-                let mut node = accesskit::Node::new(Role::SpinButton);
-                NumberInput::new(state)
-                    .accessibility_id("cart.quantity")
-                    .render(window, cx)
-                    .into_element()
-                    .write_a11y_info(&mut node);
-                node
+                probe.update(cx, |probe, cx| {
+                    probe.state = Some(state.clone());
+                    cx.notify();
+                });
+                window.draw(cx).clear(cx);
+                probe.update(cx, |probe, _| {
+                    probe.node.take().expect("rendered spinbutton")
+                })
             };
 
             let state = cx.new(|cx| InputState::new(window, cx).min(0.).max(10.).step(2.));
