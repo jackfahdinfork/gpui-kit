@@ -336,7 +336,7 @@ fn a_long_hover_wraps_at_the_readable_width(cx: &mut TestAppContext) {
     let fixture = Fixture::new(
         cx,
         Some(Docs {
-            text: Some(text.clone()),
+            text: Some(text),
             ..Default::default()
         }),
     );
