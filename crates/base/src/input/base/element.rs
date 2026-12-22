@@ -5066,6 +5066,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             state.deferred_scroll_offset = None;
             state.deferred_scroll_y_f64 = None;
 
+            state.publish_viewport_change(cx);
+
             // Layout consumers need changed geometry, not another notification
             // for every paint of an unchanged input.
             if geometry_changed {

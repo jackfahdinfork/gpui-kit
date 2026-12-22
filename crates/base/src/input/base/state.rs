@@ -521,6 +521,8 @@ pub struct InputBaseState<M: InputModeKind> {
     /// Text before an unannounced IME composition, until the next change.
     ime_original_text: Option<Rope>,
     pub(super) last_layout: Option<LastLayout>,
+    viewport_tracking: bool,
+    last_viewport_signature: Option<(usize, u64, u32, u32, u32)>,
     /// Fresh caret geometry stashed during prepaint for caret-anchored popups.
     ///
     /// Popups are positioned in their deferred prepaint, which runs after the
@@ -828,6 +830,7 @@ impl InputPresentation {
 
 impl<M: InputModeKind> EventEmitter<InputEvent> for InputBaseState<M> {}
 impl<M: InputModeKind> EventEmitter<InputEditsEvent> for InputBaseState<M> {}
+impl<M: InputModeKind> EventEmitter<crate::input::EditorViewportChanged> for InputBaseState<M> {}
 
 impl<M: InputModeKind> InputBaseState<M> {
     #[doc(hidden)]
@@ -1141,6 +1144,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             number_max: None,
             mode: LayoutMode::default(),
             last_layout: None,
+            viewport_tracking: false,
+            last_viewport_signature: None,
             prepaint_caret_geometry: None,
             last_bounds: None,
             revealed_viewport: None,
@@ -4375,6 +4380,26 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.last_layout.as_ref().map(|l| l.visible_range.clone())
     }
 
+    pub(super) fn publish_viewport_change(&mut self, cx: &mut Context<Self>) {
+        if !self.viewport_tracking {
+            return;
+        }
+        let Some(layout) = self.last_layout.as_ref() else {
+            return;
+        };
+        let signature = (
+            self.display_map.version(),
+            self.scroll_y_f64().to_bits(),
+            f32::from(layout.line_height).to_bits(),
+            f32::from(self.input_bounds.size.width).to_bits(),
+            f32::from(self.input_bounds.size.height).to_bits(),
+        );
+        if self.last_viewport_signature != Some(signature) {
+            self.last_viewport_signature = Some(signature);
+            cx.emit(crate::input::EditorViewportChanged);
+        }
+    }
+
     /// Current scroll offset of the editor viewport.
     pub fn scroll_offset(&self) -> gpui::Point<gpui::Pixels> {
         let mut offset = self.scroll_handle.offset();
@@ -6626,6 +6651,78 @@ impl<M: InputModeKind> InputBaseState<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn explicit_editor_edit_restores_real_selections_and_isolates_history(cx: &mut TestAppContext) {
+        use crate::input::{EditorEdit, EditorSelection, EditorState};
+        cx.update(crate::init);
+        let (editor, cx) =
+            cx.add_window_view(|window, cx| EditorState::new(window, cx).default_value("标题"));
+        editor.update_in(cx, |editor, window, cx| {
+            editor.set_selected_range_with_direction(0..6, true, cx);
+            editor
+                .apply_edit_transaction(
+                    EditorEdit::new(
+                        0..6,
+                        "## 标题",
+                        EditorSelection::new(3..9).with_reversed(true),
+                    ),
+                    window,
+                    cx,
+                )
+                .unwrap();
+            assert_eq!(editor.value(), "## 标题");
+            assert!(editor.can_undo());
+            assert!(!editor.can_redo());
+            editor.undo(&Undo, window, cx);
+            assert_eq!(editor.value(), "标题");
+            assert_eq!(editor.selected_range(), 0..6);
+            assert!(editor.is_selection_reversed());
+            assert!(!editor.can_undo());
+            assert!(editor.can_redo());
+            editor.redo(&Redo, window, cx);
+            assert_eq!(editor.selected_range(), 3..9);
+            assert!(editor.is_selection_reversed());
+            editor.set_selected_range(9..9, cx);
+            editor.replace_text_in_range(None, "!", window, cx);
+            editor.undo(&Undo, window, cx);
+            assert_eq!(editor.value(), "## 标题");
+            editor.undo(&Undo, window, cx);
+            assert_eq!(editor.value(), "标题");
+        });
+    }
+
+    #[gpui::test]
+    fn explicit_editor_edit_rejects_invalid_offsets_and_composition_without_mutation(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::input::{EditorEdit, EditorEditError, EditorSelection, EditorState};
+        cx.update(crate::init);
+        let (editor, cx) =
+            cx.add_window_view(|window, cx| EditorState::new(window, cx).default_value("中"));
+        editor.update_in(cx, |editor, window, cx| {
+            let edit = |range, after| EditorEdit::new(range, "猫", EditorSelection::new(after));
+            assert_eq!(
+                editor.apply_edit_transaction(edit(1..2, 0..3), window, cx),
+                Err(EditorEditError::InvalidRange)
+            );
+            assert_eq!(
+                editor.apply_edit_transaction(edit(0..3, 1..2), window, cx),
+                Err(EditorEditError::InvalidSelection)
+            );
+            assert_eq!(editor.value(), "中");
+            assert!(!editor.can_undo());
+            editor.set_selected_range(3..3, cx);
+            editor.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+            let before = editor.value();
+            assert_eq!(
+                editor.apply_edit_transaction(edit(0..3, 0..3), window, cx),
+                Err(EditorEditError::CompositionActive)
+            );
+            assert_eq!(editor.value(), before);
+            assert!(editor.is_composing());
+        });
+    }
 
     #[gpui::test]
     fn test_set_value_waits_for_the_first_layout(cx: &mut TestAppContext) {
@@ -17079,6 +17176,149 @@ impl InputBaseState<crate::input::TextareaMode> {
 
 /// Methods that only a source-code editor offers.
 impl InputBaseState<crate::input::EditorMode> {
+    /// Apply an explicit UTF-8 replacement as one isolated undo transaction.
+    /// The actual selection before the edit and the requested selection after
+    /// it are retained for undo/redo. No temporary replacement selection is exposed.
+    pub fn apply_edit_transaction(
+        &mut self,
+        edit: crate::input::EditorEdit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), crate::input::EditorEditError> {
+        use crate::input::EditorEditError;
+        if !self.is_editable() {
+            return Err(EditorEditError::NotEditable);
+        }
+        if self.is_composing() {
+            return Err(EditorEditError::CompositionActive);
+        }
+        let range = edit.range();
+        let boundary = |offset| {
+            offset <= self.text.len() && self.text.clip_offset(offset, Bias::Left) == offset
+        };
+        if range.start > range.end || !boundary(range.start) || !boundary(range.end) {
+            return Err(EditorEditError::InvalidRange);
+        }
+        let replacement = edit.replacement();
+        let selected = edit.selection_after().range();
+        let new_len = self.text.len() - range.len() + replacement.len();
+        let final_boundary = |offset| {
+            if offset > new_len {
+                false
+            } else if offset <= range.start {
+                boundary(offset)
+            } else if offset <= range.start + replacement.len() {
+                replacement.is_char_boundary(offset - range.start)
+            } else {
+                boundary(offset - replacement.len() + range.len())
+            }
+        };
+        if selected.start > selected.end
+            || !final_boundary(selected.start)
+            || !final_boundary(selected.end)
+        {
+            return Err(EditorEditError::InvalidSelection);
+        }
+        if self.text.slice(range.clone()) == replacement {
+            self.set_selected_range_with_direction(selected, edit.selection_after().reversed(), cx);
+            return Ok(());
+        }
+        let selections_before = self.selections.iter().copied().collect();
+        let pairs_before = self.mode.auto_closed_pairs().clone();
+        self.undo_manager.break_transaction_coalescing();
+        self.undo_manager.begin_transaction();
+        self.undo_manager.set_pending_intent(EditIntent::Atomic);
+        let utf16 = self.range_to_utf16(&range);
+        self.replace_text_in_range_silent(Some(utf16), replacement, window, cx);
+        self.set_selected_range_with_direction(selected, edit.selection_after().reversed(), cx);
+        let selections_after = self.selections.iter().copied().collect();
+        self.undo_manager
+            .record_selections(selections_before, selections_after);
+        self.undo_manager
+            .record_auto_closed_pairs(pairs_before, self.mode.auto_closed_pairs().clone());
+        self.undo_manager.commit_transaction();
+        self.undo_manager.break_transaction_coalescing();
+        cx.notify();
+        Ok(())
+    }
+
+    /// Whether Undo has a committed editing transaction to restore.
+    pub fn can_undo(&self) -> bool {
+        self.undo_manager.has_undos()
+    }
+
+    /// Whether Redo has an undone editing transaction to restore.
+    pub fn can_redo(&self) -> bool {
+        self.undo_manager.has_redos()
+    }
+
+    /// Opt in to one viewport event after each changed committed layout.
+    pub fn track_viewport_changes(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.viewport_tracking != enabled {
+            self.viewport_tracking = enabled;
+            self.last_viewport_signature = None;
+            cx.notify();
+        }
+    }
+
+    /// Source anchor through wrapping and folding, without reading the caret.
+    pub fn source_viewport_anchor(&self) -> Option<crate::input::EditorViewportAnchor> {
+        let height = f64::from(f32::from(self.last_layout.as_ref()?.line_height));
+        if height <= 0.0 {
+            return None;
+        }
+        let position = (-self.scroll_y_f64() / height).max(0.0);
+        let row =
+            (position.floor() as usize).min(self.display_map.display_row_count().saturating_sub(1));
+        Some(crate::input::EditorViewportAnchor::new(
+            self.display_map
+                .display_row_column_to_offset(row, 0)
+                .min(self.text.len()),
+            position.fract() as f32,
+            self.display_map.version(),
+        ))
+    }
+
+    /// Content-relative vertical coordinate of a source byte through the
+    /// current wrapping and folding projection.
+    pub fn source_y_for_offset(&self, offset: usize) -> Option<f64> {
+        let offset = self
+            .text
+            .clip_offset(offset.min(self.text.len()), Bias::Left);
+        let height = f64::from(f32::from(self.line_height()?));
+        Some(self.display_map.offset_to_display_row(offset, false) as f64 * height)
+    }
+
+    /// Put a source location at the viewport top. This leaves selection and focus
+    /// alone; callers choose whether navigation should unfold the destination.
+    pub fn scroll_to_source_anchor(
+        &mut self,
+        offset: usize,
+        row_fraction: f32,
+        unfold: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self
+            .text
+            .clip_offset(offset.min(self.text.len()), Bias::Left);
+        if unfold {
+            self.unfold_at(self.text.offset_to_position(offset), cx);
+        }
+        let Some(height) = self.line_height() else {
+            return;
+        };
+        let fraction = if row_fraction.is_finite() {
+            row_fraction.clamp(0.0, 0.999_999)
+        } else {
+            0.0
+        };
+        let row = self.display_map.offset_to_display_row(offset, false);
+        self.set_scroll_y_f64(
+            -((row as f64 + f64::from(fraction)) * f64::from(f32::from(height))),
+            cx,
+        );
+    }
+
     /// Create a source-code editor state.
     ///
     /// Default options: line numbers on, tab size 2 with soft tabs, indent

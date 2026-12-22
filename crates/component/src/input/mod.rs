@@ -47,6 +47,9 @@ pub use gpui_base::input::{
     WrappingIndent, highlight_characters, highlight_contains, highlight_prefix,
 };
 pub use gpui_base::input::{CorrectSpelling, LearnSpelling, Misspelling, SpellChecker};
+pub use gpui_base::input::{
+    EditorEdit, EditorEditError, EditorSelection, EditorViewportAnchor, EditorViewportChanged,
+};
 pub use gpui_base::input::{EditorMode, InputMode, InputModeKind, TextareaMode};
 pub use gutter_style::GutterStyle;
 #[doc(hidden)]

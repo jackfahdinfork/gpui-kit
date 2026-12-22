@@ -25,7 +25,11 @@ mod decorations;
 mod diagnostics;
 #[path = "editor/display_map/mod.rs"]
 mod display_map;
+mod edit_transaction;
 mod editor;
+pub use edit_transaction::{
+    EditorEdit, EditorEditError, EditorSelection, EditorViewportAnchor, EditorViewportChanged,
+};
 #[path = "base/element.rs"]
 mod element;
 #[path = "editor/highlighting.rs"]
