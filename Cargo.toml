@@ -58,21 +58,20 @@ gpui-kit-assets = { path = "crates/assets", version = "1.1.0", default-features 
 gpui-fps = { path = "crates/fps", version = "1.1.0", default-features = false }
 gpui-webview = { path = "crates/webview", version = "1.1.0", default-features = false }
 
-# Pin the official family together so Kit and direct GPUI users share one
-# runtime.
-gpui = { version = "=0.3.0" }
-gpui_platform = { package = "gpui_platform", version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
-gpui_apple = { package = "gpui_platform_apple", version = "=0.3.0" }
-gpui_web = { package = "gpui_platform_web", version = "=0.3.0", default-features = false }
+# Pin the entire native GPUI family to the same revision as the application.
+gpui = { version = "=0.3.0", git = "https://github.com/jackfahdinfork/gpui", rev = "1ab1f98659bcb8ea5f7aa0e5c4f2bb5e67698ea6" }
+gpui_platform = { package = "gpui_platform", version = "=0.3.0", git = "https://github.com/jackfahdinfork/gpui", rev = "1ab1f98659bcb8ea5f7aa0e5c4f2bb5e67698ea6", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
+gpui_apple = { package = "gpui_platform_apple", version = "=0.3.0", git = "https://github.com/jackfahdinfork/gpui", rev = "1ab1f98659bcb8ea5f7aa0e5c4f2bb5e67698ea6" }
+gpui_web = { package = "gpui_platform_web", version = "=0.3.0", git = "https://github.com/jackfahdinfork/gpui", rev = "1ab1f98659bcb8ea5f7aa0e5c4f2bb5e67698ea6", default-features = false }
 # Fast is optional; existing crates select it through their gpui-fast feature.
 # Explicit package fields make Cargo use these dependency keys as Rust crate names;
 # the packages declare the same library names as the pre backend.
-# No `windows-manifest-provided-by-host` on gpui-fast-platform here: an app built on Fast alone needs
-# Fast to embed the Windows manifest (Common Controls v6, DPI awareness).
-# Crates turn it on from their `gpui-pre` feature, where official GPUI embeds it.
-gpui-fast = { package = "gpui-fast", version = "0.1.24" }
-gpui-fast-platform = { package = "gpui-fast-platform", version = "0.1.24", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
-gpui-fast-web = { package = "gpui-fast-web", version = "0.1.24", default-features = false }
+# Fast >= 0.1.23 also declares links = "gpui", which conflicts even for optional dependencies.
+gpui-fast = { package = "gpui-fast", version = "=0.1.22" }
+gpui-fast-platform = { package = "gpui-fast-platform", version = "=0.1.22", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
+gpui-fast-web = { package = "gpui-fast-web", version = "=0.1.22", default-features = false }
+gpui_macros = { package = "gpui-macros", version = "=0.3.0", git = "https://github.com/jackfahdinfork/gpui", rev = "1ab1f98659bcb8ea5f7aa0e5c4f2bb5e67698ea6" }
+sum-tree = { package = "gpui_sum_tree", version = "=0.3.0", git = "https://github.com/jackfahdinfork/gpui", rev = "1ab1f98659bcb8ea5f7aa0e5c4f2bb5e67698ea6" }
 # The Kit re-exports GPUI's macros from this snapshot instead of official
 # `gpui-macros`: its output names GPUI through the Kit (`::gpui_kit::`) when the
 # caller depends on gpui-kit, so `#[derive(Action)]`, `#[gpui_kit::test]` and the
@@ -82,8 +81,7 @@ gpui-fast-web = { package = "gpui-fast-web", version = "0.1.24", default-feature
 # Otherwise the expansion matches `gpui-macros` 0.3.0, except that paths stay
 # relative (`gpui::`) in crates without gpui-kit and `#[bench]` names the
 # caller's own `criterion` crate.
-gpui_macros = { package = "gpui-pre-macros", version = "=0.3.16" }
-sum-tree = { package = "gpui_sum_tree", version = "=0.3.0" }
+kit_macros = { package = "gpui-pre-macros", version = "=0.3.16" }
 reqwest = { version = "0.12.15", default-features = false, features = [
     "charset",
     "http2",

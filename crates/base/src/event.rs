@@ -6,17 +6,10 @@ use gpui::{
 pub(crate) fn wheel_pixels(
     delta: ScrollDelta,
     line_height: Pixels,
-    viewport: Size<Pixels>,
+    _viewport: Size<Pixels>,
 ) -> Point<Pixels> {
-    #[cfg(feature = "gpui-fast")]
-    {
-        delta.pixel_delta_for_viewport(line_height, viewport)
-    }
-    #[cfg(not(feature = "gpui-fast"))]
-    {
-        let _ = viewport;
-        delta.pixel_delta(line_height)
-    }
+    // Standalone GPUI and Fast 0.1.22 only emit lines and pixels.
+    delta.pixel_delta(line_height)
 }
 
 /// gpui delimits scroll gestures with `std::time::Instant`, which is

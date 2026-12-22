@@ -10,7 +10,7 @@ gpui.workspace = true
 gpui-fast = { workspace = true, optional = true }
 gpui-base = { path = "../.." }
 gpui_platform = { workspace = true, features = ["multithreaded", "x11"] }
-gpui-fast-platform = { workspace = true, optional = true, features = ["multithreaded", "x11", "windows-manifest-provided-by-host"] }
+gpui-fast-platform = { workspace = true, optional = true, features = ["multithreaded", "x11"] }
 jiff = "1.0"
 gpui-kit-native-http = { path = "../../../native-http" }
 syntect.workspace = true

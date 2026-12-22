@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Keep the official runtime family and the snapshot compatibility family
- * separately aligned. Published Kit manifests carry these exact requirements.
+ * Keep the standalone runtime, Fast and the Kit macro facade aligned.
  * Run: bun script/check-gpui-pin.ts [path/to/Cargo.toml]
  */
 import { readFileSync } from "node:fs";
@@ -9,18 +8,19 @@ import { join, resolve } from "node:path";
 
 const manifestPath = process.argv[2] ?? join(resolve(import.meta.dir, ".."), "Cargo.toml");
 const manifest = Bun.TOML.parse(readFileSync(manifestPath, "utf8")) as {
-  workspace?: { dependencies?: Record<string, string | { package?: string; version?: string }> };
+  workspace?: { dependencies?: Record<string, string | { package?: string; version?: string; git?: string; rev?: string }> };
 };
 const deps = Object.entries(manifest.workspace?.dependencies ?? {}).map(([alias, spec]) =>
   typeof spec === "string"
     ? { alias, pkg: alias, version: spec }
-    : { alias, pkg: spec.package ?? alias, version: spec.version },
+    : { alias, pkg: spec.package ?? alias, version: spec.version, git: spec.git, rev: spec.rev },
 );
 
-const official = ["gpui", "gpui_platform", "gpui_platform_apple", "gpui_platform_web", "gpui_sum_tree"];
+const runtime = ["gpui", "gpui-macros", "gpui_platform", "gpui_platform_apple", "gpui_platform_web", "gpui_sum_tree"];
 const errors: string[] = [];
 
-for (const pkg of official) {
+const fast = ["gpui-fast", "gpui-fast-platform", "gpui-fast-web"];
+for (const pkg of [...runtime, ...fast, "gpui-pre-macros"]) {
   if (!deps.some((dep) => dep.pkg === pkg)) errors.push(`missing the exact pin for ${pkg}`);
 }
 
@@ -39,7 +39,15 @@ function checkFamily(label: string, members: typeof deps) {
   }
 }
 
-checkFamily("Official GPUI", deps.filter((dep) => official.includes(dep.pkg)));
+const native = deps.filter((dep) => runtime.includes(dep.pkg));
+checkFamily("Standalone GPUI", native);
+const revision = native.find((dep) => dep.pkg === "gpui")?.rev;
+for (const { alias, git, rev } of native) {
+  if (git !== "https://github.com/jackfahdinfork/gpui" || !/^[0-9a-f]{40}$/.test(rev ?? "") || rev !== revision) {
+    errors.push(`${alias} must use the same full revision of jackfahdinfork/gpui as gpui`);
+  }
+}
+checkFamily("Fast", deps.filter((dep) => fast.includes(dep.pkg)));
 checkFamily("Snapshot compatibility", deps.filter((dep) => dep.pkg.startsWith("gpui-pre")));
 
 for (const pkg of ["gpui-pre", "gpui-pre-platform", "gpui-pre-apple", "gpui-pre-web"]) {
@@ -50,4 +58,4 @@ if (errors.length > 0) {
   for (const error of errors) console.error(`::error file=Cargo.toml::${error}`);
   process.exit(1);
 }
-console.log("Cargo.toml pins the official GPUI and snapshot compatibility families exactly");
+console.log("Cargo.toml pins standalone GPUI, Fast and the Kit facade consistently");

@@ -508,13 +508,10 @@ impl<H: ScrollbarHandle + Clone> Element for ScrollableMask<H> {
                     let mut offset = scroll_handle.offset();
                     let viewport = scroll_handle.viewport_bounds().size;
 
-                    // A page moves the strip by its width after the axis is remapped.
                     // Once it is at its edge the parent scrolls instead.
                     if vertical_wheel {
                         let (steps, unit) = match event.delta {
                             ScrollDelta::Lines(lines) => (lines, line_height),
-                            #[cfg(feature = "gpui-fast")]
-                            ScrollDelta::Pages(pages) => (pages, viewport.width),
                             ScrollDelta::Pixels(_) => return,
                         };
                         if steps.x != 0. || steps.y == 0. || !steps.y.is_finite() {
@@ -1439,23 +1436,6 @@ mod tests {
         // A delta that is no number does not move the strip.
         wheel(cx, ScrollDelta::Lines(point(0., f32::NAN)));
         assert_eq!(strip.offset().x, px(-200.));
-    }
-
-    #[cfg(feature = "gpui-fast")]
-    #[gpui::test]
-    fn page_wheel_uses_the_strip_width_before_chaining_to_the_parent(cx: &mut TestAppContext) {
-        let (cx, strip, page) = vertical_wheel_test(cx);
-        let down = ScrollDelta::Pages(point(0., -1.));
-
-        wheel(cx, down);
-        assert_eq!(strip.offset().x, px(-100.));
-        assert_eq!(page.offset().y, px(0.));
-        wheel(cx, down);
-        assert_eq!(strip.offset().x, px(-200.));
-        assert_eq!(page.offset().y, px(0.));
-        wheel(cx, down);
-        assert_eq!(strip.offset().x, px(-200.));
-        assert_eq!(page.offset().y, px(-60.));
     }
 
     #[gpui::test]

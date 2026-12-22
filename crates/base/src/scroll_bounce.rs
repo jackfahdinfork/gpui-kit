@@ -1459,32 +1459,6 @@ mod tests {
         assert_eq!(areas.outer.offset().y, px(-50.));
     }
 
-    #[cfg(feature = "gpui-fast")]
-    #[gpui::test]
-    fn page_wheel_uses_the_viewport_of_each_nested_scroll_owner(cx: &mut TestAppContext) {
-        let (areas, cx) = nested(cx, true);
-        let inner_origin = areas.inner.bounds().origin;
-        let page_down = |cx: &mut VisualTestContext| {
-            cx.simulate_event(ScrollEvent {
-                position: point(px(100.), px(150.)),
-                delta: ScrollDelta::Pages(point(0., -1.)),
-                ..Default::default()
-            });
-            draw(cx);
-        };
-
-        for offset in [-100., -200., -300.] {
-            page_down(cx);
-            assert_eq!(areas.inner.offset().y, px(offset));
-            assert_eq!(areas.outer.offset().y, px(0.));
-            assert_eq!(areas.inner.bounds().origin, inner_origin);
-        }
-
-        page_down(cx);
-        assert_eq!(areas.inner.offset().y, px(-300.));
-        assert_eq!(areas.outer.offset().y, px(-300.));
-    }
-
     #[gpui::test]
     fn a_disabled_inner_area_still_keeps_its_scroll(cx: &mut TestAppContext) {
         let (areas, cx) = nested(cx, false);
