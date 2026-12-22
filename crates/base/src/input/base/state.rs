@@ -474,6 +474,7 @@ pub struct InputBaseState<M: InputModeKind> {
     /// when it must be asked again.
     pub(super) spacers_asked: Option<usize>,
     pub(super) undo_manager: UndoManager,
+    retain_readonly_history: bool,
     pub(super) inline_tokens: Option<Box<super::inline_tokens::InlineTokenStore>>,
     pub(super) pending_token: Option<super::InlineToken>,
     pub(super) replaying_history: bool,
@@ -1107,6 +1108,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             cursor_surrounding_lines: None,
             blink_cursor,
             undo_manager,
+            retain_readonly_history: false,
             inline_tokens: None,
             pending_token: None,
             replaying_history: false,
@@ -1639,14 +1641,15 @@ impl<M: InputModeKind> InputBaseState<M> {
         self
     }
 
-    /// Set read-only mode. Making the input read-only clears its undo and redo history.
+    /// Set read-only mode. By default, entering this mode clears undo and redo.
     pub fn set_readonly(&mut self, readonly: bool, cx: &mut Context<Self>) {
         if self.readonly == readonly {
             return;
         }
 
         self.readonly = readonly;
-        self.undo_manager.set_enabled(self.is_editable());
+        self.undo_manager
+            .set_enabled(!self.disabled && (!readonly || self.retain_readonly_history));
         if readonly {
             M::hide_context_menu(self, cx);
             M::clear_inline_completion(self, cx);
@@ -6651,6 +6654,28 @@ impl<M: InputModeKind> InputBaseState<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn temporary_readonly_keeps_editor_history_only_when_requested(cx: &mut TestAppContext) {
+        use crate::input::EditorState;
+        cx.update(crate::init);
+        let (editor, cx) =
+            cx.add_window_view(|window, cx| EditorState::new(window, cx).retain_readonly_history());
+        editor.update_in(cx, |editor, window, cx| {
+            editor.insert("edit", window, cx);
+            editor.set_readonly(true, cx);
+            assert!(!editor.is_editable());
+            editor.set_readonly(false, cx);
+            editor.undo(&Undo, window, cx);
+            assert_eq!(editor.value(), "");
+            editor.set_readonly(true, cx);
+            editor.set_readonly(false, cx);
+            editor.redo(&Redo, window, cx);
+            assert_eq!(editor.value(), "edit");
+            editor.set_disabled(true, cx);
+            assert!(!editor.undo_manager.has_undos());
+        });
+    }
 
     #[gpui::test]
     fn explicit_editor_edit_restores_real_selections_and_isolates_history(cx: &mut TestAppContext) {
@@ -17176,6 +17201,13 @@ impl InputBaseState<crate::input::TextareaMode> {
 
 /// Methods that only a source-code editor offers.
 impl InputBaseState<crate::input::EditorMode> {
+    /// Preserve undo and redo across temporary read-only periods such as a save.
+    /// Disabling the editor or replacing its value still discards history.
+    pub fn retain_readonly_history(mut self) -> Self {
+        self.retain_readonly_history = true;
+        self
+    }
+
     /// Apply an explicit UTF-8 replacement as one isolated undo transaction.
     /// The actual selection before the edit and the requested selection after
     /// it are retained for undo/redo. No temporary replacement selection is exposed.
