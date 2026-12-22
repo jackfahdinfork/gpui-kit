@@ -1100,7 +1100,7 @@ where
             .test_support()
             .role(Role::ListItem)
             .when_some(accessibility_label, |this, label| this.aria_label(label))
-            .aria_position_in_set(position_in_set)
+            .aria_position_in_set(gpui_base::aria_set_position(position_in_set))
             .aria_size_of_set(total_items)
             .aria_selected(selected)
             .w_full()
@@ -1872,7 +1872,7 @@ mod measurement_tests {
                         element.write_a11y_info(&mut node);
                         assert_eq!(
                             node.position_in_set(),
-                            Some(position),
+                            Some(position - 1),
                             "position of {index}"
                         );
                         assert_eq!(node.size_of_set(), Some(5), "set size for {index}");

@@ -147,7 +147,7 @@ impl Radio {
     /// Sets this radio's one-based position and its group's total size, so
     /// assistive technology can announce "option 2 of 5".
     pub fn set_position(mut self, position: usize, size: usize) -> Self {
-        self.position_in_set = position.checked_sub(1);
+        self.position_in_set = (position > 0).then_some(position);
         self.size_of_set = Some(size);
         self
     }
@@ -236,7 +236,7 @@ impl RenderOnce for Radio {
                 this.aria_label(label)
             })
             .when_some(self.position_in_set, |this, position| {
-                this.aria_position_in_set(position)
+                this.aria_position_in_set(crate::aria_set_position(position))
             })
             .when_some(standalone_size, |this, size| this.aria_size_of_set(size))
             // Keep the current focus in the dispatch tree when activation

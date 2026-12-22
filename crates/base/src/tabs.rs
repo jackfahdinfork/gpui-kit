@@ -78,7 +78,7 @@ impl Tab {
     /// Sets this tab's one-based position and the tab list's total size, so
     /// assistive technology can announce "tab 2 of 5".
     pub fn set_position(mut self, position: usize, size: usize) -> Self {
-        self.position_in_set = position.checked_sub(1);
+        self.position_in_set = (position > 0).then_some(position);
         self.size_of_set = Some(size);
         self
     }
@@ -193,7 +193,7 @@ impl RenderOnce for Tab {
             })
             .aria_selected(self.selected)
             .when_some(self.position_in_set, |this, position| {
-                this.aria_position_in_set(position)
+                this.aria_position_in_set(crate::aria_set_position(position))
             })
             .when_some(standalone_size, |this, size| this.aria_size_of_set(size))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {

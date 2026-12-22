@@ -13,6 +13,17 @@ extern crate gpui_fast as gpui;
 #[cfg(all(feature = "gpui-fast", test))]
 extern crate gpui_fast_platform as gpui_platform;
 
+// Standalone GPUI converts one-based ARIA positions to AccessKit indices.
+// Fast 0.1.22 passes its value straight through to AccessKit.
+#[doc(hidden)]
+pub fn aria_set_position(one_based: usize) -> usize {
+    if cfg!(feature = "gpui-fast") {
+        one_based.saturating_sub(1)
+    } else {
+        one_based
+    }
+}
+
 mod a11y_cache;
 mod a11y_disabled;
 mod accordion;

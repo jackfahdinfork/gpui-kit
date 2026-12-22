@@ -96,10 +96,10 @@ fn a_menu_is_named_and_numbers_its_items_without_separators(cx: &mut TestAppCont
         assert_eq!(
             accessible_menu_items(window),
             [
-                item("Name", 1),
-                item("Date", 2),
-                item("Group by", 3),
-                item("Reset", 4),
+                item("Name", 0),
+                item("Date", 1),
+                item("Group by", 2),
+                item("Reset", 3),
             ]
         );
 
