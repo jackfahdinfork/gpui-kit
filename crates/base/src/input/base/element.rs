@@ -5464,10 +5464,14 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         );
 
         for (bounds, icon, color) in std::mem::take(&mut prepaint.line_decoration_layout.icons) {
+            #[cfg(test)]
+            let data = tests::gutter_icon_data(&icon);
+            #[cfg(not(test))]
+            let data = None;
             let _ = window.paint_svg(
                 bounds,
                 icon,
-                None,
+                data,
                 gpui::TransformationMatrix::default(),
                 color,
                 cx,
@@ -6112,15 +6116,12 @@ mod tests {
 
     impl Render for DecorationHarness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .child(gutter_icon_in_the_atlas())
-                .child(match self.1 {
-                    Some(gap) => Editor::new(&self.0)
-                        .with_line_number_renderer(MeasuredLineNumbers(gap))
-                        .into_any_element(),
-                    None => Editor::new(&self.0).into_any_element(),
-                })
+            div().size_full().child(match self.1 {
+                Some(gap) => Editor::new(&self.0)
+                    .with_line_number_renderer(MeasuredLineNumbers(gap))
+                    .into_any_element(),
+                None => Editor::new(&self.0).into_any_element(),
+            })
         }
     }
 
@@ -6150,26 +6151,12 @@ mod tests {
         gpui::green()
     }
 
-    fn gutter_icon_in_the_atlas() -> impl IntoElement {
-        gpui::canvas(
-            |_, _, _| {},
-            |_, _, window, cx| {
-                for (width, height) in (1..=128).flat_map(|side| {
-                    [(side, side), (side, side + 1), (side + 1, side)]
-                }) {
-                    let side = |side: i32| px(side as f32 / window.scale_factor());
-                    let _ = window.paint_svg(
-                        Bounds::new(point(px(0.), px(0.)), size(side(width), side(height))),
-                        GUTTER_ICON_PATH.into(),
-                        Some(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#),
-                        gpui::TransformationMatrix::default(),
-                        gpui::transparent_black(),
-                        cx,
-                    );
-                }
-            },
+    // The test application has no embedded assets. Inline bytes and asset
+    // paths now have distinct atlas keys, so supply the fixture at paint time.
+    pub(super) fn gutter_icon_data(path: &str) -> Option<&'static [u8]> {
+        (path == GUTTER_ICON_PATH).then_some(
+            br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>"#,
         )
-        .absolute()
     }
 
     fn painted_gutter_icons(window: &Window) -> Vec<Bounds<Pixels>> {
