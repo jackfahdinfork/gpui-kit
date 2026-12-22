@@ -430,6 +430,10 @@ pub(super) struct Inline {
     selection_source: Option<(Arc<Mutex<InlineState>>, Range<usize>)>,
     /// Range highlight backgrounds, painted behind the text.
     range_backgrounds: Vec<(Range<usize>, RangePaint)>,
+    code_decoration_geometry: Option<(
+        Vec<Range<usize>>,
+        super::code_presentation::DecorationGeometry,
+    )>,
     /// The start of a pending reveal, when it is in this text.
     reveal: Option<RevealAt>,
     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
@@ -693,6 +697,13 @@ impl PaintedSelectionLayout {
         }
     }
 
+    fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
+        if index > self.len {
+            return None;
+        }
+        caret::whole_position_for_caret(self, super::editor_host::Caret::new(index))
+    }
+
     fn rows_extent(&self) -> (Pixels, Pixels) {
         rows_extent_for_lines(
             &self.lines,
@@ -926,6 +937,7 @@ impl Inline {
             paragraph_rows: None,
             selection_source: None,
             range_backgrounds: Vec::new(),
+            code_decoration_geometry: None,
             reveal: None,
             link_click_handler,
             link_tooltip: false,
@@ -972,6 +984,15 @@ impl Inline {
         range: Range<usize>,
     ) -> Self {
         self.selection_source = Some((state, range));
+        self
+    }
+
+    pub(super) fn code_decoration_geometry(
+        mut self,
+        ranges: Vec<Range<usize>>,
+        geometry: super::code_presentation::DecorationGeometry,
+    ) -> Self {
+        self.code_decoration_geometry = Some((ranges, geometry));
         self
     }
 
@@ -1527,6 +1548,20 @@ impl Element for Inline {
         self.styled_text
             .prepaint(id, inspector_id, bounds, &mut (), window, cx);
         self.report_to_editor();
+        if let Some((ranges, geometry)) = &self.code_decoration_geometry {
+            let layout = PaintedSelectionLayout::new(self.styled_text.layout());
+            let visual_rows = |range: &Range<usize>| {
+                let start = layout.position_for_index(range.start)?;
+                let last =
+                    self.text.get(range.clone())?.char_indices().next_back()?.0 + range.start;
+                let end = layout.position_for_index(last)?;
+                Some(Bounds::new(
+                    point(bounds.left(), start.y),
+                    size(bounds.size.width, end.y - start.y + layout.line_height),
+                ))
+            };
+            *geometry.borrow_mut() = ranges.iter().map(visual_rows).collect();
+        }
 
         // Report this element's laid-out extent so an ancestor TextView with
         // `max_lines` can snap its clip to a whole-line boundary. The state

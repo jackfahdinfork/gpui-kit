@@ -19,8 +19,9 @@ use crate::{
     GlobalState, ScrollableMask, Scrollbar, StyledExt, h_flex,
     scrollable_mask::horizontal_scroll_area,
     text::{
-        CodeBlockActionsFn, CodeBlockHighlighterFn, Link, LinkClickHandlerFn, LinkFn,
-        MarkdownExtensions, MarkdownNode, TableActionsFn, TaskToggleEvent, TaskToggleHandlerFn,
+        CodeBlockActionsFn, CodeBlockHighlighterFn, CodeBlockPresentationFn, Link,
+        LinkClickHandlerFn, LinkFn, MarkdownExtensions, MarkdownNode, TableActionsFn,
+        TaskToggleEvent, TaskToggleHandlerFn,
         document::{NodeRenderOptions, PrevBlock, flow_position},
         inline::{
             Inline, InlineHighlight, InlineState, code_insets, combine_highlights, fade_highlights,
@@ -2938,6 +2939,34 @@ impl CodeBlock {
         )
         .range_backgrounds(node_cx.range_backgrounds(leaf_key).to_vec())
         .reveal(node_cx.reveal_at(leaf_key, 0, self.code().len()));
+        if let Some(mut presentation) = node_cx
+            .render
+            .code_block_presentation
+            .as_ref()
+            .and_then(|render| render(self, window, cx))
+        {
+            let header = presentation.header.take();
+            let body = presentation.body(code, &self.code());
+            return gapped(
+                div()
+                    .id(block_element_id("codeblock", self.span, options.ix))
+                    .w_full()
+                    .min_w_0()
+                    .bg(style.code_background())
+                    .font_family(cx.theme().tokens.typography.mono.clone())
+                    .text_size(cx.theme().tokens.typography.mono_md.size)
+                    .line_height(relative(1.6))
+                    .refine_style(&style.code_block())
+                    .children(header)
+                    .child(body)
+                    .into_any_element(),
+                if options.is_last {
+                    rems(0.)
+                } else {
+                    style.paragraph_gap()
+                },
+            );
+        }
         // In a block the code is only ever as wide as the block, so lines
         // that don't wrap would paint past its edge with nothing to scroll.
         // As the only item of a flex row, the code is at least as wide as its
@@ -3059,6 +3088,7 @@ pub(crate) struct DocumentRenderConfig {
     /// Measurement substitutes a hook that draws nothing, keeping the corner
     /// reserved without running the application's renderer.
     pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
+    pub(crate) code_block_presentation: Option<Arc<CodeBlockPresentationFn>>,
     pub(crate) code_block_highlighter: Option<Arc<CodeBlockHighlighterFn>>,
     /// Draws the action row below each table. That row is part of the
     /// layout, so synchronous measurement runs it too.

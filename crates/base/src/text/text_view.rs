@@ -22,6 +22,9 @@ use crate::text::state::{LineSpan, SelectionFormat, TextViewState};
 use crate::text::stream_fade::TextViewMotion;
 use crate::{GlobalState, TextSelection, text::TextViewStyle};
 
+pub(crate) type CodeBlockPresentationFn =
+    dyn Fn(&CodeBlock, &mut Window, &mut App) -> Option<super::CodeBlockPresentation> + Send + Sync;
+
 /// Type for code block actions generator function.
 pub(crate) type CodeBlockActionsFn =
     dyn Fn(&CodeBlock, &mut Window, &mut App) -> AnyElement + Send + Sync;
@@ -319,6 +322,7 @@ pub struct TextView {
     scrollable: bool,
     max_lines: Option<usize>,
     code_block_actions: Option<Arc<CodeBlockActionsFn>>,
+    code_block_presentation: Option<Arc<CodeBlockPresentationFn>>,
     code_block_highlighter: Option<Arc<CodeBlockHighlighterFn>>,
     table_actions: Option<Arc<TableActionsFn>>,
     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
@@ -475,6 +479,7 @@ impl TextView {
                     .code_block_actions
                     .clone()
                     .map(|_| reserved_code_block_actions()),
+                code_block_presentation: self.code_block_presentation.clone(),
                 code_block_highlighter,
                 // Table actions determine row height, so measure them too.
                 table_actions: self.table_actions.clone(),
@@ -501,6 +506,7 @@ impl TextView {
             scrollable: false,
             max_lines: None,
             code_block_actions: None,
+            code_block_presentation: None,
             code_block_highlighter: None,
             table_actions: None,
             link_click_handler: None,
@@ -533,6 +539,7 @@ impl TextView {
             scrollable: false,
             max_lines: None,
             code_block_actions: None,
+            code_block_presentation: None,
             code_block_highlighter: None,
             table_actions: None,
             link_click_handler: None,
@@ -565,6 +572,7 @@ impl TextView {
             scrollable: false,
             max_lines: None,
             code_block_actions: None,
+            code_block_presentation: None,
             code_block_highlighter: None,
             table_actions: None,
             link_click_handler: None,
@@ -691,6 +699,19 @@ impl TextView {
     /// Ignored when [`Self::scrollable`] is set.
     pub fn max_lines(mut self, max_lines: usize) -> Self {
         self.max_lines = Some(max_lines);
+        self
+    }
+
+    /// Opt-in full-width header and range decorations. Returning `None` retains
+    /// the existing block renderer. The original text remains selectable.
+    pub fn code_block_presentation<F>(mut self, presentation: F) -> Self
+    where
+        F: Fn(&CodeBlock, &mut Window, &mut App) -> Option<super::CodeBlockPresentation>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.code_block_presentation = Some(Arc::new(presentation));
         self
     }
 
@@ -1111,6 +1132,7 @@ impl Element for TextView {
                 state.preserve_selection_for_reflow();
             }
             state.code_block_actions = self.code_block_actions.clone();
+            state.code_block_presentation = self.code_block_presentation.clone();
             state.code_block_highlighter = code_block_highlighter;
             state.table_actions = self.table_actions.clone();
             state.link_click_handler = self.link_click_handler.clone();

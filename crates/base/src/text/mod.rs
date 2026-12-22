@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod block_surface_tests;
 mod caret;
+mod code_presentation;
+pub use code_presentation::{CodeBlockDecoration, CodeBlockPresentation};
 mod document;
 pub mod editor_host;
 mod editor_seam;
