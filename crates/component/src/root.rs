@@ -1,5 +1,5 @@
 use crate::{
-    ActiveTheme, ElementExt, Placement,
+    ActiveTheme, DialogHandle, ElementExt, Placement,
     dialog::{ANIMATION_DURATION, Dialog, DialogId, DialogMotion},
     input::AnyInputState,
     native_menu::FallbackMenuOverlay,
@@ -159,6 +159,7 @@ pub(crate) struct ActiveDialog {
     /// Set until the first frame that shows the dialog has been drawn, when
     /// focus moves from the dialog container to its first tab stop.
     initial_focus_pending: Rc<Cell<bool>>,
+    active: Rc<Cell<bool>>,
     /// Retained after closing until its exit transition finishes.
     pub(crate) closing: bool,
 }
@@ -186,6 +187,7 @@ impl ActiveDialog {
             builder: Rc::new(builder),
             exit_enabled: Rc::new(Cell::new(false)),
             initial_focus_pending: Rc::new(Cell::new(true)),
+            active: Rc::new(Cell::new(true)),
             closing: false,
         }
     }
@@ -604,6 +606,18 @@ impl WindowState {
     where
         F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
     {
+        self.open_tracked_dialog(build, window, cx).id
+    }
+
+    pub fn open_tracked_dialog<F>(
+        &mut self,
+        build: F,
+        window: &mut Window,
+        cx: &mut Context<'_, WindowState>,
+    ) -> DialogHandle
+    where
+        F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static,
+    {
         let mut previous_focused_handle = window.focused(cx).map(|h| h.downgrade());
 
         // Use pending focus restore if available to maintain correct focus chain
@@ -618,18 +632,23 @@ impl WindowState {
         let id = self.next_dialog_id;
         self.next_dialog_id += 1;
         let selection_scope = self.allocate_text_selection_scope();
-        self.active_dialogs.push(ActiveDialog::new(
+        let dialog = ActiveDialog::new(
             id,
             focus_handle,
             previous_focused_handle,
             selection_scope,
             build,
-        ));
+        );
+        let handle = DialogHandle {
+            id: DialogId(id),
+            active: Rc::downgrade(&dialog.active),
+        };
+        self.active_dialogs.push(dialog);
         // Opening a modal confines selection to it; drop any background
         // selection so it cannot linger (or be copied) under the modal.
         gpui_base::TextSelection::clear(window, cx);
         cx.notify();
-        DialogId(id)
+        handle
     }
 
     /// Closes the newest dialog that is not already closing.
@@ -661,6 +680,7 @@ impl WindowState {
             .clone()
             .and_then(|handle| handle.upgrade());
 
+        self.active_dialogs[ix].active.set(false);
         if self.active_dialogs[ix].exit_enabled.get() {
             Self::begin_dialog_exit(&mut self.active_dialogs[ix], window, cx);
         } else {
@@ -783,6 +803,9 @@ impl WindowState {
             .first()
             .and_then(|d| d.previous_focused_handle.clone());
 
+        for dialog in &self.active_dialogs {
+            dialog.active.set(false);
+        }
         // Dialogs with an exit transition leave by animating; the rest go now.
         self.active_dialogs
             .retain(|dialog| dialog.closing || dialog.exit_enabled.get());
@@ -1344,6 +1367,31 @@ mod tests {
             self.0.set(Some(state.entity_id()));
             div()
         }
+    }
+
+    #[gpui::test]
+    fn tracked_dialog_lifetime_follows_close_by_id(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        cx.update(|cx| {
+            crate::Theme::update(cx, |theme| theme.motion.duration_normal = Duration::ZERO)
+        });
+        let base = cx.update(|cx| cx.focus_handle());
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            let view = cx.new(|_| FocusHost { base });
+            crate::Root::new(view, window, cx)
+        });
+        let first = cx.update(|window, cx| window.open_tracked_dialog(cx, |dialog, _, _| dialog));
+        let second = cx.update(|window, cx| window.open_tracked_dialog(cx, |dialog, _, _| dialog));
+        settle(cx);
+        assert!(first.is_active());
+        assert!(second.is_active());
+        cx.update(|window, cx| window.close_dialog_by_id(first.id, cx));
+        settle(cx);
+        assert!(!first.is_active());
+        assert!(second.is_active());
+        cx.update(|window, cx| window.close_dialog(cx));
+        settle(cx);
+        assert!(!second.is_active());
     }
 
     /// Two dialogs over a base element. Closing the buried one keeps focus on the top
