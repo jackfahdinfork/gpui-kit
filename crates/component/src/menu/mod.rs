@@ -12,7 +12,7 @@ pub use context_menu::{ContextMenu, ContextMenuExt, ContextMenuState, ShowContex
 pub(crate) use context_menu::{KeyboardTrigger, open_at_position, open_from_keyboard};
 pub use dropdown_menu::DropdownMenu;
 pub(crate) use menu_item::MenuItemElement;
-pub use popup_menu::{PopupMenu, PopupMenuItem};
+pub use popup_menu::{PopupMenu, PopupMenuAppearance, PopupMenuItem};
 pub use window_menu::set_window_menu;
 
 pub(crate) fn init(cx: &mut App) {

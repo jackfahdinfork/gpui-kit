@@ -4,13 +4,12 @@ use crate::actions::{SelectLeft, SelectRight};
 use crate::beyond_window::ExtendBeyondWindow as _;
 use crate::menu::menu_item::MenuItemElement;
 use crate::scroll::ScrollableElement;
-use crate::styled::concentric_radius;
 use crate::{ActiveTheme, ElementExt, Icon, IconName, Sizable as _, h_flex, v_flex};
 use crate::{Side, Size, kbd::Kbd};
 use gpui::{
     Action, Anchor, AnyElement, App, AppContext, AvailableSpace, Bounds, Context, DismissEvent,
-    Edges, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
+    Edges, Entity, EventEmitter, FocusHandle, Focusable, Half as _, InteractiveElement,
+    IntoElement, KeyBinding, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas, deferred, div,
     prelude::FluentBuilder, px, rems,
 };
@@ -36,6 +35,99 @@ const SCROLLABLE_ITEM_COUNT: usize = 20;
 /// The longest pause between two typed letters that keeps them in one prefix.
 /// After a longer pause, the next letter starts a new prefix.
 const TYPE_SELECT_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// Optional visual overrides for [`PopupMenu`].
+///
+/// Every field is unset by default, preserving the component's built-in
+/// sizing and spacing. A submenu inherits the nearest appearance configured on
+/// its parent unless it sets its own appearance explicitly.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PopupMenuAppearance {
+    row_height: Option<Pixels>,
+    font_size: Option<Pixels>,
+    icon_size: Option<Pixels>,
+    icon_slot_width: Option<Pixels>,
+    horizontal_padding: Option<Pixels>,
+    item_gap: Option<Pixels>,
+    content_padding: Option<Pixels>,
+    row_gap: Option<Pixels>,
+    separator_thickness: Option<Pixels>,
+    separator_vertical_margin: Option<Pixels>,
+    separator_horizontal_margin: Option<Pixels>,
+    disabled_opacity: Option<f32>,
+    item_radius: Option<Pixels>,
+}
+
+impl PopupMenuAppearance {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn row_height(mut self, height: impl Into<Pixels>) -> Self {
+        self.row_height = Some(height.into());
+        self
+    }
+
+    pub fn font_size(mut self, size: impl Into<Pixels>) -> Self {
+        self.font_size = Some(size.into());
+        self
+    }
+
+    pub fn icon_size(mut self, size: impl Into<Pixels>) -> Self {
+        self.icon_size = Some(size.into());
+        self
+    }
+
+    pub fn icon_slot_width(mut self, width: impl Into<Pixels>) -> Self {
+        self.icon_slot_width = Some(width.into());
+        self
+    }
+
+    pub fn horizontal_padding(mut self, padding: impl Into<Pixels>) -> Self {
+        self.horizontal_padding = Some(padding.into());
+        self
+    }
+
+    pub fn item_gap(mut self, gap: impl Into<Pixels>) -> Self {
+        self.item_gap = Some(gap.into());
+        self
+    }
+
+    pub fn content_padding(mut self, padding: impl Into<Pixels>) -> Self {
+        self.content_padding = Some(padding.into());
+        self
+    }
+
+    pub fn row_gap(mut self, gap: impl Into<Pixels>) -> Self {
+        self.row_gap = Some(gap.into());
+        self
+    }
+
+    pub fn separator_thickness(mut self, thickness: impl Into<Pixels>) -> Self {
+        self.separator_thickness = Some(thickness.into());
+        self
+    }
+
+    pub fn separator_vertical_margin(mut self, margin: impl Into<Pixels>) -> Self {
+        self.separator_vertical_margin = Some(margin.into());
+        self
+    }
+
+    pub fn separator_horizontal_margin(mut self, margin: impl Into<Pixels>) -> Self {
+        self.separator_horizontal_margin = Some(margin.into());
+        self
+    }
+
+    pub fn disabled_opacity(mut self, opacity: f32) -> Self {
+        self.disabled_opacity = Some(opacity.clamp(0., 1.));
+        self
+    }
+
+    pub fn item_radius(mut self, radius: impl Into<Pixels>) -> Self {
+        self.item_radius = Some(radius.into());
+        self
+    }
+}
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -376,6 +468,7 @@ pub struct PopupMenu {
     /// Indexes of the items added as options that can be checked, so an
     /// unchecked one reports its state rather than reading as a command.
     checkable: HashSet<usize>,
+    appearance: Option<PopupMenuAppearance>,
 
     /// The parent menu of this menu, if this is a submenu
     parent_menu: Option<WeakEntity<Self>>,
@@ -444,6 +537,7 @@ impl PopupMenu {
             max_height: None,
             check_side: Side::Left,
             checkable: HashSet::new(),
+            appearance: None,
             bounds: Bounds::default(),
             scrollable: false,
             opens_on_checked_item: true,
@@ -564,6 +658,15 @@ impl PopupMenu {
     /// at most 28.125rem (450px at the default 16px rem)
     pub fn max_h(mut self, height: impl Into<Pixels>) -> Self {
         self.max_height = Some(height.into());
+        self
+    }
+
+    /// Override popup-menu visuals without changing the component defaults.
+    ///
+    /// Nested submenus inherit this appearance unless they call `appearance`
+    /// themselves.
+    pub fn appearance(mut self, appearance: PopupMenuAppearance) -> Self {
+        self.appearance = Some(appearance);
         self
     }
 
@@ -1473,9 +1576,10 @@ impl PopupMenu {
         has_icon: bool,
         checked: bool,
         icon: Option<Icon>,
+        layout: PopupMenuLayout,
         _: &mut Window,
         _: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    ) -> Option<AnyElement> {
         if !has_icon {
             return None;
         }
@@ -1488,7 +1592,31 @@ impl PopupMenu {
             Icon::empty()
         };
 
-        Some(item_icon(icon))
+        let icon = if let Some(size) = layout.icon_size {
+            icon.with_size(size)
+        } else {
+            item_icon(icon)
+        };
+
+        Some(if let Some(slot_width) = layout.icon_slot_width {
+            h_flex()
+                .w(slot_width)
+                .flex_none()
+                .items_center()
+                .child(icon)
+                .into_any_element()
+        } else {
+            icon.into_any_element()
+        })
+    }
+
+    fn effective_appearance(&self, cx: &App) -> Option<PopupMenuAppearance> {
+        self.appearance.or_else(|| {
+            self.parent_menu
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+                .and_then(|parent| parent.read(cx).effective_appearance(cx))
+        })
     }
 
     fn render_item(
@@ -1502,29 +1630,29 @@ impl PopupMenu {
         let has_left_icon = options.has_left_icon;
         let is_left_check = options.check_side.is_left() && item.is_checked();
         let right_check_icon = if options.check_side.is_right() && item.is_checked() {
-            Some(Icon::new(IconName::Check).xsmall())
+            Some(options.layout.size_icon(Icon::new(IconName::Check)))
         } else {
             None
         };
 
         let selected = self.selected_index == Some(ix);
         const EDGE_PADDING: Pixels = px(4.);
-        const INNER_PADDING: Rems = rems(0.5);
-
         let is_submenu = matches!(item, PopupMenuItem::Submenu { .. });
         let clickable = item.is_clickable();
 
-        let item_height = match self.size {
-            Size::Small => rems(1.25),
-            _ => rems(1.625),
-        };
+        let item_height = options.layout.row_height;
+        let radius = options.layout.item_radius;
 
         let this = MenuItemElement::new(ix)
             .relative()
-            .text_sm()
+            // A height-limited menu must scroll its rows, not shrink their
+            // hitboxes and spacing to fit the viewport.
+            .flex_shrink_0()
+            .when(options.layout.font_size.is_none(), |this| this.text_sm())
+            .when_some(options.layout.font_size, |this, size| this.text_size(size))
             .py_0()
-            .px(INNER_PADDING)
-            .rounded(options.radius)
+            .px(options.layout.horizontal_padding)
+            .rounded(radius)
             .items_center()
             .selected(selected)
             .on_hover(cx.listener(move |this, hovered, window, cx| {
@@ -1578,23 +1706,35 @@ impl PopupMenu {
                 .h(px(2.))
                 .flex_shrink_0()
                 .p_0()
-                .my_0p5()
-                .mx_neg_1()
+                .my(options.layout.separator_vertical_margin)
+                .mx(options.layout.separator_horizontal_margin)
                 .rounded_none()
-                .border_b_1()
+                .border_b(options.layout.separator_thickness)
                 .border_color(cx.theme().border)
                 .disabled(true),
-            PopupMenuItem::Label(label) => {
-                this.presentational().disabled(true).cursor_default().child(
+            PopupMenuItem::Label(label) => this
+                .presentational()
+                .disabled(true)
+                .cursor_default()
+                .when(options.layout.has_row_height_override, |this| {
+                    this.h(item_height)
+                })
+                .child(
                     h_flex()
                         .flex_row_dir(cx)
                         .cursor_default()
                         .items_center()
-                        .gap_x_1()
-                        .children(Self::render_icon(has_left_icon, false, None, window, cx))
+                        .gap_x(options.layout.item_gap)
+                        .children(Self::render_icon(
+                            has_left_icon,
+                            false,
+                            None,
+                            options.layout,
+                            window,
+                            cx,
+                        ))
                         .child(div().flex_1().child(label.clone())),
-                )
-            }
+                ),
             PopupMenuItem::ElementItem {
                 render,
                 icon,
@@ -1612,17 +1752,19 @@ impl PopupMenu {
                     }))
                 })
                 .disabled(*disabled)
+                .disabled_opacity(options.layout.disabled_opacity)
                 .child(
                     h_flex()
                         .flex_row_dir(cx)
                         .flex_1()
                         .min_h(item_height)
                         .items_center()
-                        .gap_x_1()
+                        .gap_x(options.layout.item_gap)
                         .children(Self::render_icon(
                             has_left_icon,
                             is_left_check,
                             icon.clone(),
+                            options.layout,
                             window,
                             cx,
                         ))
@@ -1656,12 +1798,14 @@ impl PopupMenu {
                 })
                 .disabled(*disabled)
                 .danger(*danger)
+                .disabled_opacity(options.layout.disabled_opacity)
                 .h(item_height)
-                .gap_x_1()
+                .gap_x(options.layout.item_gap)
                 .children(Self::render_icon(
                     has_left_icon,
                     is_left_check,
                     icon,
+                    options.layout,
                     window,
                     cx,
                 ))
@@ -1703,8 +1847,9 @@ impl PopupMenu {
                                             .child(label.clone()),
                                     )
                                     .child(
-                                        Icon::new(IconName::ExternalLink)
-                                            .xsmall()
+                                        options
+                                            .layout
+                                            .size_icon(Icon::new(IconName::ExternalLink))
                                             .flex_shrink_0()
                                             .text_color(cx.theme().muted_foreground),
                                     ),
@@ -1726,6 +1871,7 @@ impl PopupMenu {
                 })
                 .selected(selected)
                 .disabled(*disabled)
+                .disabled_opacity(options.layout.disabled_opacity)
                 .items_start()
                 .child(
                     h_flex()
@@ -1733,11 +1879,12 @@ impl PopupMenu {
                         .min_h(item_height)
                         .size_full()
                         .items_center()
-                        .gap_x_1()
+                        .gap_x(options.layout.item_gap)
                         .children(Self::render_icon(
                             has_left_icon,
                             false,
                             icon.clone(),
+                            options.layout,
                             window,
                             cx,
                         ))
@@ -1762,14 +1909,17 @@ impl PopupMenu {
                                         .child(label.clone()),
                                 )
                                 .child(
-                                    Icon::new(if LayoutDirection::global(cx).is_rtl() {
-                                        IconName::ChevronLeft
-                                    } else {
-                                        IconName::ChevronRight
-                                    })
-                                    .xsmall()
-                                    .flex_shrink_0()
-                                    .text_color(cx.theme().muted_foreground),
+                                    options
+                                        .layout
+                                        .size_icon(Icon::new(
+                                            if LayoutDirection::global(cx).is_rtl() {
+                                                IconName::ChevronLeft
+                                            } else {
+                                                IconName::ChevronRight
+                                            },
+                                        ))
+                                        .flex_shrink_0()
+                                        .text_color(cx.theme().muted_foreground),
                                 ),
                         ),
                 )
@@ -1831,7 +1981,60 @@ impl Focusable for PopupMenu {
 struct RenderOptions {
     has_left_icon: bool,
     check_side: Side,
-    radius: Pixels,
+    layout: PopupMenuLayout,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PopupMenuLayout {
+    row_height: Pixels,
+    has_row_height_override: bool,
+    font_size: Option<Pixels>,
+    icon_size: Option<Pixels>,
+    icon_slot_width: Option<Pixels>,
+    horizontal_padding: Pixels,
+    item_gap: Pixels,
+    content_padding: Pixels,
+    row_gap: Pixels,
+    separator_thickness: Pixels,
+    separator_vertical_margin: Pixels,
+    separator_horizontal_margin: Pixels,
+    disabled_opacity: Option<f32>,
+    item_radius: Pixels,
+}
+
+impl PopupMenuLayout {
+    fn resolve(size: Size, radius: Pixels, appearance: Option<PopupMenuAppearance>) -> Self {
+        let appearance = appearance.unwrap_or_default();
+        let (default_height, default_radius) = match size {
+            Size::Small => (px(20.), radius.half()),
+            _ => (px(26.), radius),
+        };
+
+        Self {
+            row_height: appearance.row_height.unwrap_or(default_height),
+            has_row_height_override: appearance.row_height.is_some(),
+            font_size: appearance.font_size,
+            icon_size: appearance.icon_size,
+            icon_slot_width: appearance.icon_slot_width,
+            horizontal_padding: appearance.horizontal_padding.unwrap_or(px(8.)),
+            item_gap: appearance.item_gap.unwrap_or(px(4.)),
+            content_padding: appearance.content_padding.unwrap_or(px(4.)),
+            row_gap: appearance.row_gap.unwrap_or(px(2.)),
+            separator_thickness: appearance.separator_thickness.unwrap_or(px(1.)),
+            separator_vertical_margin: appearance.separator_vertical_margin.unwrap_or(px(2.)),
+            separator_horizontal_margin: appearance.separator_horizontal_margin.unwrap_or(px(-4.)),
+            disabled_opacity: appearance.disabled_opacity,
+            item_radius: appearance.item_radius.unwrap_or(default_radius),
+        }
+    }
+
+    fn size_icon(self, icon: Icon) -> Icon {
+        if let Some(size) = self.icon_size {
+            icon.with_size(size)
+        } else {
+            item_icon(icon)
+        }
+    }
 }
 
 fn danger_text_color(danger: bool, disabled: bool, theme: &crate::Theme) -> Option<gpui::Hsla> {
@@ -1897,7 +2100,8 @@ impl Render for PopupMenu {
         let mut position = 0;
 
         let max_height = self.max_height.unwrap_or_else(|| {
-            let window_half_height = window.window_bounds().get_bounds().size.height * 0.5;
+            // Restorable window bounds retain the unmaximized size on Windows.
+            let window_half_height = window.bounds().size.height * 0.5;
             window_half_height.min(rems(28.125).to_pixels(window.rem_size()))
         });
 
@@ -1906,16 +2110,19 @@ impl Render for PopupMenu {
             .iter()
             .any(|item| item.has_left_icon(self.check_side));
 
+        let layout = PopupMenuLayout::resolve(
+            self.size,
+            cx.theme().radius.min(px(8.)),
+            self.effective_appearance(cx),
+        );
         let options = RenderOptions {
             has_left_icon,
             check_side: self.check_side,
-            // Rows sit the items list's `p_1` inside the popup's corners.
-            radius: concentric_radius(cx.theme().radius, rems(0.25).to_pixels(window.rem_size())),
+            layout,
         };
 
         v_flex()
             .id("popup-menu")
-            .test_support()
             .role(Role::Menu)
             .when_some(self.accessibility_label.clone(), |this, label| {
                 this.aria_label(label)
@@ -1924,7 +2131,6 @@ impl Render for PopupMenu {
                 this.accessibility_id(id)
             })
             .key_context(CONTEXT)
-            .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::select_up))
             .on_action(cx.listener(Self::select_down))
             .on_action(cx.listener(Self::select_first))
@@ -1942,8 +2148,8 @@ impl Render for PopupMenu {
             .child(
                 v_flex()
                     .id("items")
-                    .p_1()
-                    .gap_y_0p5()
+                    .p(layout.content_padding)
+                    .gap_y(layout.row_gap)
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
                     .map(|this| match self.max_width {
@@ -1988,6 +2194,8 @@ impl Render for PopupMenu {
             .when(self.scrollable, |this| {
                 this.vertical_scrollbar(&self.scroll_handle)
             })
+            .test_support()
+            .track_focus(&self.focus_handle)
     }
 }
 
@@ -2051,6 +2259,133 @@ mod tests {
 
         let unsized_icon = Icon::new(IconName::Search);
         assert!(item_icon(unsized_icon).same_layout(&Icon::new(IconName::Search).xsmall()));
+    }
+
+    #[test]
+    fn default_appearance_preserves_existing_popup_metrics() {
+        let medium = PopupMenuLayout::resolve(Size::Medium, px(8.), None);
+        assert_eq!(medium.row_height, px(26.));
+        assert!(!medium.has_row_height_override);
+        assert_eq!(medium.font_size, None);
+        assert_eq!(medium.icon_size, None);
+        assert_eq!(medium.icon_slot_width, None);
+        assert_eq!(medium.horizontal_padding, px(8.));
+        assert_eq!(medium.item_gap, px(4.));
+        assert_eq!(medium.content_padding, px(4.));
+        assert_eq!(medium.row_gap, px(2.));
+        assert_eq!(medium.separator_thickness, px(1.));
+        assert_eq!(medium.separator_vertical_margin, px(2.));
+        assert_eq!(medium.separator_horizontal_margin, px(-4.));
+        assert_eq!(medium.disabled_opacity, None);
+        assert_eq!(medium.item_radius, px(8.));
+
+        let small = PopupMenuLayout::resolve(Size::Small, px(8.), None);
+        assert_eq!(small.row_height, px(20.));
+        assert_eq!(small.item_radius, px(4.));
+    }
+
+    #[test]
+    fn appearance_overrides_popup_metrics_and_clamps_opacity() {
+        let appearance = PopupMenuAppearance::new()
+            .row_height(px(28.))
+            .font_size(px(12.))
+            .icon_size(px(16.))
+            .icon_slot_width(px(24.))
+            .horizontal_padding(px(8.))
+            .item_gap(px(8.))
+            .content_padding(px(4.))
+            .row_gap(px(0.))
+            .separator_thickness(px(2.))
+            .separator_vertical_margin(px(4.))
+            .separator_horizontal_margin(px(0.))
+            .disabled_opacity(1.5)
+            .item_radius(px(4.));
+        let layout = PopupMenuLayout::resolve(Size::Small, px(12.), Some(appearance));
+
+        assert_eq!(layout.row_height, px(28.));
+        assert!(layout.has_row_height_override);
+        assert_eq!(layout.font_size, Some(px(12.)));
+        assert_eq!(layout.icon_size, Some(px(16.)));
+        assert_eq!(layout.icon_slot_width, Some(px(24.)));
+        assert_eq!(layout.horizontal_padding, px(8.));
+        assert_eq!(layout.item_gap, px(8.));
+        assert_eq!(layout.content_padding, px(4.));
+        assert_eq!(layout.row_gap, px(0.));
+        assert_eq!(layout.separator_thickness, px(2.));
+        assert_eq!(layout.separator_vertical_margin, px(4.));
+        assert_eq!(layout.separator_horizontal_margin, px(0.));
+        assert_eq!(layout.disabled_opacity, Some(1.));
+        assert_eq!(layout.item_radius, px(4.));
+    }
+
+    #[gpui::test]
+    fn submenus_inherit_appearance_unless_they_override_it(cx: &mut gpui::TestAppContext) {
+        let parent_appearance = PopupMenuAppearance::new().row_height(px(28.));
+        let child_appearance = PopupMenuAppearance::new().row_height(px(32.));
+        let parent = cx.update(|cx| cx.new(|cx| PopupMenu::new(cx).appearance(parent_appearance)));
+        let child = cx.update(|cx| {
+            let child = cx.new(|cx| PopupMenu::new(cx));
+            child.update(cx, |child, _| {
+                child.parent_menu = Some(parent.downgrade());
+            });
+            child
+        });
+
+        assert_eq!(
+            child.read_with(cx, |child, cx| child.effective_appearance(cx)),
+            Some(parent_appearance)
+        );
+
+        child.update(cx, |child, _| {
+            child.appearance = Some(child_appearance);
+        });
+        assert_eq!(
+            child.read_with(cx, |child, cx| child.effective_appearance(cx)),
+            Some(child_appearance)
+        );
+    }
+
+    #[gpui::test]
+    fn scrollable_menu_preserves_rows_and_scrolls_to_keyboard_selection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let (menu, cx) = cx.add_window_view(|window, cx| {
+            let menu = (0..21).fold(
+                PopupMenu::new(cx)
+                    .appearance(
+                        PopupMenuAppearance::new()
+                            .row_height(px(28.))
+                            .row_gap(px(0.)),
+                    )
+                    .max_h(px(196.))
+                    .scrollable(true),
+                |menu, ix| menu.item(PopupMenuItem::new(format!("Theme {ix}"))),
+            );
+            menu.focus_handle.focus(window, cx);
+            menu
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let scroll = menu.read_with(cx, |menu, _| menu.scroll_handle.clone());
+        let first = scroll.bounds_for_item(0).expect("first menu row");
+        let second = scroll.bounds_for_item(1).expect("second menu row");
+        assert_eq!(first.size.height, px(28.));
+        assert_eq!(second.top() - first.top(), px(28.));
+        assert!(scroll.max_offset().y > px(0.));
+
+        // Keyboard navigation must reveal the final item with the same row
+        // geometry as the entries initially visible in the viewport.
+        for _ in 0..21 {
+            cx.simulate_keystrokes("down");
+        }
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(menu.read_with(cx, |menu, _| menu.selected_index), Some(20));
+        assert!(scroll.offset().y < px(0.));
+        let last = scroll.bounds_for_item(20).expect("last menu row");
+        assert_eq!(last.size.height, px(28.));
+        let visible_top = last.top() + scroll.offset().y;
+        assert!(visible_top >= scroll.bounds().top());
+        assert!(visible_top + last.size.height <= scroll.bounds().bottom());
     }
 
     #[gpui::test]

@@ -140,6 +140,10 @@ jiff = "1.0"
 lsp-types.workspace = true
 serde_json.workspace = true
 
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+raw-window-handle.workspace = true
+windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSEvent", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
@@ -184,3 +188,10 @@ name = "driver_native"
 test = false
 harness = false
 required-features = ["driver", "component", "assets"]
+
+[[test]]
+name = "native_popup_menu"
+# Exercises Windows maximize/restore bounds; requires a desktop session.
+test = false
+harness = false
+required-features = ["test-support", "component"]

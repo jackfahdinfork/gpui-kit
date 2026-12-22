@@ -18,6 +18,7 @@ pub(crate) struct MenuItemElement {
     style: StyleRefinement,
     disabled: bool,
     danger: bool,
+    disabled_opacity: Option<f32>,
     selected: bool,
     checked: Option<bool>,
     on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
@@ -37,6 +38,7 @@ impl MenuItemElement {
             style: StyleRefinement::default(),
             disabled: false,
             danger: false,
+            disabled_opacity: None,
             selected: false,
             checked: None,
             on_click: None,
@@ -91,6 +93,11 @@ impl MenuItemElement {
         self
     }
 
+    pub(crate) fn disabled_opacity(mut self, opacity: Option<f32>) -> Self {
+        self.disabled_opacity = opacity;
+        self
+    }
+
     /// Set a handler for when the MenuItem is clicked.
     pub(crate) fn on_click(
         mut self,
@@ -129,6 +136,8 @@ impl ParentElement for MenuItemElement {
 
 impl RenderOnce for MenuItemElement {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let disabled = self.disabled;
+        let disabled_opacity = self.disabled_opacity.filter(|_| disabled);
         h_flex()
             .flex_row_dir(cx)
             .id(self.id)
@@ -158,7 +167,7 @@ impl RenderOnce for MenuItemElement {
             .when_some(self.on_hover, |this, on_hover| {
                 this.on_hover(move |hovered, window, cx| (on_hover)(hovered, window, cx))
             })
-            .when(!self.disabled, |this| {
+            .when(!disabled, |this| {
                 let (highlight_bg, highlight_fg): (Background, _) = if self.danger {
                     (cx.theme().danger.opacity(0.12).into(), cx.theme().danger)
                 } else {
@@ -182,9 +191,10 @@ impl RenderOnce for MenuItemElement {
                         .on_click(on_click)
                     })
             })
-            .when(self.disabled, |this| {
+            .when(disabled && disabled_opacity.is_none(), |this| {
                 this.text_color(cx.theme().muted_foreground)
             })
+            .when_some(disabled_opacity, |this, opacity| this.opacity(opacity))
             .children(self.children)
             .a11y_disabled(self.disabled)
     }
