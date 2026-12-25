@@ -5,7 +5,7 @@ use web_time::Instant;
 use gpui::{
     App, Bounds, Context, DisplayId, Div, Hsla, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement, PathBuilder, Pixels, Point, Render, StatefulInteractiveElement as _, Styled,
-    Window, canvas, div, point, prelude::FluentBuilder as _, px, relative,
+    Window, canvas, div, point, prelude::FluentBuilder as _, px, relative, rgba,
 };
 
 use gpui::Task;
@@ -229,6 +229,9 @@ pub struct FpsMonitor {
     /// Held while the HUD is shown, so a hidden HUD does not keep GPUI
     /// recording every frame into the trace buffer.
     frame_trace: Option<FrameTraceGuard>,
+    /// Whether the monitor is rendered as normal in-flow panel content rather
+    /// than as the compact, dark overlay used by [`crate::fps_monitor`].
+    panel_mode: bool,
 }
 
 /// Tells a hidden HUD from a shown one by whether anything has rendered it
@@ -278,7 +281,12 @@ impl FpsMonitor {
             frames_rendered: 0,
             clock: None,
             frame_trace: Some(FrameTraceGuard::acquire()),
+            panel_mode: false,
         }
+    }
+
+    pub(crate) fn set_panel_mode(&mut self, panel_mode: bool) {
+        self.panel_mode = panel_mode;
     }
 
     /// Counts a render, which is what keeps the clock running, and brings a HUD
@@ -677,6 +685,7 @@ impl Render for FpsMonitor {
         let resources = self.resources.filter(|_| self.show_resources);
         let compact = self.compact;
         let headline = self.headline;
+        let panel_mode = self.panel_mode;
         let rate = match headline {
             Headline::Max => max_fps,
             Headline::Observed => fps,
@@ -685,7 +694,11 @@ impl Render for FpsMonitor {
         div()
             .id("gpui-fps-hud")
             .flex()
-            .bg(style.background)
+            .bg(if panel_mode {
+                rgba(0x00000000)
+            } else {
+                style.background.into()
+            })
             .font_family(DEFAULT_FONT)
             .text_size(TEXT_SIZE)
             .text_color(style.muted)
@@ -727,10 +740,12 @@ impl Render for FpsMonitor {
                         .child("FPS")
                 } else {
                     this.flex_col()
-                        .w(HUD_WIDTH)
-                        .px_2()
-                        .py_1p5()
-                        .rounded(px(4.))
+                        .when(panel_mode, |this| {
+                            this.w_full().h_full().px_3().py_3().gap_2()
+                        })
+                        .when(!panel_mode, |this| {
+                            this.w(HUD_WIDTH).px_2().py_1p5().rounded(px(4.))
+                        })
                         .child(self.render_headline(rate, fps_color))
                         .child(reading(
                             // The same figure the platform overlay calls its

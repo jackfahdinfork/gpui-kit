@@ -35,6 +35,7 @@ pub struct FpsOverlay {
     monitor: Entity<FpsMonitor>,
     anchor: Anchor,
     frame_budget: Option<Duration>,
+    inline: bool,
 }
 
 impl FpsOverlay {
@@ -43,6 +44,7 @@ impl FpsOverlay {
             monitor: monitor.clone(),
             anchor: Anchor::TopRight,
             frame_budget: None,
+            inline: false,
         }
     }
 
@@ -59,6 +61,14 @@ impl FpsOverlay {
         self.frame_budget = Some(budget);
         self
     }
+
+    /// Renders the monitor as ordinary in-flow content inside its parent.
+    /// Unlike the default overlay mode, this fills the parent and leaves its
+    /// background visible, making it suitable for a docked side panel.
+    pub fn inline(mut self) -> Self {
+        self.inline = true;
+        self
+    }
 }
 
 impl RenderOnce for FpsOverlay {
@@ -66,6 +76,11 @@ impl RenderOnce for FpsOverlay {
         if let Some(budget) = self.frame_budget {
             self.monitor
                 .update(cx, |monitor, _| monitor.set_frame_budget(budget));
+        }
+        if self.inline {
+            self.monitor
+                .update(cx, |monitor, _| monitor.set_panel_mode(true));
+            return div().size_full().child(self.monitor);
         }
         let margin = MARGIN;
 

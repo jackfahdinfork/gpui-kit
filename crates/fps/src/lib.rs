@@ -99,6 +99,28 @@ pub fn fps_monitor(window: &mut Window, cx: &mut App) -> FpsOverlay {
     FpsOverlay::new(&monitor)
 }
 
+/// The performance monitor as normal in-flow content for a docked panel.
+/// Unlike [`fps_monitor`], this does not absolutely position a dark HUD over
+/// the parent; it fills the parent and preserves the parent's background.
+pub fn fps_panel(window: &mut Window, cx: &mut App) -> FpsOverlay {
+    let window_id = window.window_handle().window_id();
+    let existing = cx
+        .try_global::<Monitors>()
+        .and_then(|state| state.0.get(&window_id).cloned());
+    let monitor = match existing {
+        Some(monitor) => monitor,
+        None => {
+            let monitor = cx.new(|cx| FpsMonitor::new(window, cx));
+            cx.default_global::<Monitors>()
+                .0
+                .insert(window_id, monitor.clone());
+            monitor
+        }
+    };
+
+    FpsOverlay::new(&monitor).inline()
+}
+
 /// The monitor [`fps_monitor`] reuses for each window.
 ///
 /// Entries outlive their window; the leak is one small entity per window that
