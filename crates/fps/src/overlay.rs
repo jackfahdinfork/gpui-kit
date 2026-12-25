@@ -1,5 +1,5 @@
 use gpui::{
-    Anchor, App, Entity, IntoElement, ParentElement, Pixels, RenderOnce, Styled, Window, div,
+    Anchor, App, Entity, Hsla, IntoElement, ParentElement, Pixels, RenderOnce, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use std::time::Duration;
@@ -36,6 +36,7 @@ pub struct FpsOverlay {
     anchor: Anchor,
     frame_budget: Option<Duration>,
     inline: bool,
+    colors: Option<(Hsla, Hsla, Hsla, Hsla, Hsla)>,
 }
 
 impl FpsOverlay {
@@ -45,6 +46,7 @@ impl FpsOverlay {
             anchor: Anchor::TopRight,
             frame_budget: None,
             inline: false,
+            colors: None,
         }
     }
 
@@ -69,6 +71,21 @@ impl FpsOverlay {
         self.inline = true;
         self
     }
+
+    /// Applies the host application's text and status colors to the monitor.
+    /// This is useful for an embedded panel that should follow the surrounding
+    /// theme instead of using the overlay's fixed high-contrast palette.
+    pub fn colors(
+        mut self,
+        foreground: Hsla,
+        muted: Hsla,
+        good: Hsla,
+        warn: Hsla,
+        bad: Hsla,
+    ) -> Self {
+        self.colors = Some((foreground, muted, good, warn, bad));
+        self
+    }
 }
 
 impl RenderOnce for FpsOverlay {
@@ -76,6 +93,11 @@ impl RenderOnce for FpsOverlay {
         if let Some(budget) = self.frame_budget {
             self.monitor
                 .update(cx, |monitor, _| monitor.set_frame_budget(budget));
+        }
+        if let Some((foreground, muted, good, warn, bad)) = self.colors {
+            self.monitor.update(cx, |monitor, _| {
+                monitor.set_colors(foreground, muted, good, warn, bad)
+            });
         }
         if self.inline {
             self.monitor

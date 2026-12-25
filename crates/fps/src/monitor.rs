@@ -289,6 +289,21 @@ impl FpsMonitor {
         self.panel_mode = panel_mode;
     }
 
+    pub(crate) fn set_colors(
+        &mut self,
+        foreground: Hsla,
+        muted: Hsla,
+        good: Hsla,
+        warn: Hsla,
+        bad: Hsla,
+    ) {
+        self.style.foreground = foreground;
+        self.style.muted = muted;
+        self.style.good = good;
+        self.style.warn = warn;
+        self.style.bad = bad;
+    }
+
     /// Counts a render, which is what keeps the clock running, and brings a HUD
     /// back from [`Self::sleep`]: tracing on again, and the sampler started
     /// over — turning the trace off cleared its buffer and the counter the
