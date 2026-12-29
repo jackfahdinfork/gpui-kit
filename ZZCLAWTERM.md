@@ -8,7 +8,7 @@
 
 ## 依赖与调用约定
 
-先发布 `jackfahdinfork/xim-rs` 的 `b2eebcf9a7615570f14a7152ad755e8a6eb020a1`，再发布 `jackfahdinfork/gpui` 的 `1ab1f98659bcb8ea5f7aa0e5c4f2bb5e67698ea6`，最后发布本队列。应用中直接依赖的 GPUI 和 Kit 内部的 GPUI 必须使用同一 URL 和完整 revision；应用的 gpui-base、gpui-kit、gpui-kit-assets 也应同时固定到同一个 Kit 提交。
+先发布 `jackfahdinfork/xim-rs` 的 `b2eebcf9a7615570f14a7152ad755e8a6eb020a1`，再发布 `jackfahdinfork/gpui` 的 `6b8fd6c8729a8f56e4df5c3adaf056225e347d42`，最后发布本队列。应用中直接依赖的 GPUI 和 Kit 内部的 GPUI 必须使用同一 URL 和完整 revision；应用的 gpui-base、gpui-kit、gpui-kit-assets 也应同时固定到同一个 Kit 提交。
 
 | 范围 | 维护要点 |
 | --- | --- |
@@ -18,6 +18,17 @@
 | 浮层与辅助功能 | 通知位于内容浮层上方。原生子窗口按模态、区域、被动三种策略分发输入；退场动画不延长逻辑生命周期。数字控件将焦点交给编辑器，两后端分别处理从 1 开始的序号到 AccessKit 下标的转换。 |
 | 编辑器与 Markdown | 原子编辑保留前后选区，可订阅视口变化，临时只读可选保留历史。代码块装饰复用正文布局；源码追踪默认关闭，仅暴露已提交解析结果。保留 1.1.0 的测量配置、解析器身份、链接定义和脚注整篇重解析。 |
 | 性能监视器 | `b857e474` 为 `gpui-fps` 增加 `fps_panel` 嵌入式模式。它将 FPS 内容作为普通 in-flow 元素渲染，填充宿主面板并保留宿主背景，避免右侧面板继续显示绝对定位的黑色 HUD。已在 `gpui-fps` crate 通过 37 项单元测试，并完成 ZzClawTerm 应用锁定构建。 |
+
+## 1.1.0 运行时补丁
+
+在 `decb33ab` 上仅将 6 个独立 GPUI 包统一固定到 `6b8fd6c8`，更新同一来源的
+锁文件条目，保持 Kit 的版本、组件和 Base 层不变。窗口恢复、输入法隔离、
+原生对话框及滚轮处理来自该运行时。应用负责为敏感输入框标记焦点。
+
+Linux x86_64：`bun script/check-gpui-pin.ts` 和
+`cargo check --locked -p gpui-kit -p gpui-component -p gpui-fps` 通过。
+Xvfb 下的 Base、Component、Kit 库、integration 及 ui 测试合计 4154 项通过、
+3 项默认忽略。已有的弃用 API 与清单依赖提示仍存在。
 
 ## 验证
 
