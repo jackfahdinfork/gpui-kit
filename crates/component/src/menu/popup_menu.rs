@@ -511,6 +511,7 @@ pub struct PopupMenu {
     /// content mask, so the items container's `overflow_y_scroll` clip never
     /// reaches it, while the scroll offset is still baked into its anchor.
     priority: usize,
+    present_above_native: bool,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -550,6 +551,7 @@ impl PopupMenu {
             size: Size::default(),
             side: Side::Right,
             priority: gpui_base::POPUP_PRIORITY,
+            present_above_native: false,
             _subscriptions: vec![],
         }
     }
@@ -559,7 +561,43 @@ impl PopupMenu {
         cx: &mut App,
         f: impl FnOnce(Self, &mut Window, &mut Context<PopupMenu>) -> Self,
     ) -> Entity<Self> {
-        cx.new(|cx| f(Self::new(cx), window, cx))
+        cx.new(|cx| {
+            let menu = f(Self::new(cx), window, cx);
+            menu.sync_submenu_presentation(cx);
+            menu
+        })
+    }
+
+    /// Present this menu and its submenus above embedded native windows.
+    pub fn present_above_native(mut self, present: bool) -> Self {
+        self.present_above_native = present;
+        self
+    }
+
+    /// Whether this menu requests presentation above native windows.
+    pub fn presents_above_native(&self) -> bool {
+        self.present_above_native
+    }
+
+    /// Switch the whole menu tree without rebuilding it or changing focus.
+    pub fn set_present_above_native(&mut self, present: bool, cx: &mut Context<Self>) {
+        if self.present_above_native != present {
+            self.present_above_native = present;
+            self.sync_submenu_presentation(cx);
+            cx.notify();
+        }
+    }
+
+    fn sync_submenu_presentation(&self, cx: &mut Context<Self>) {
+        for item in &self.menu_items {
+            if let PopupMenuItem::Submenu { menu, .. } = item
+                && menu.read(cx).presents_above_native() != self.present_above_native
+            {
+                menu.update(cx, |child, cx| {
+                    child.set_present_above_native(self.present_above_native, cx);
+                });
+            }
+        }
     }
 
     /// Set the focus handle of Entity to handle actions.
@@ -943,9 +981,10 @@ impl PopupMenu {
         let submenu = PopupMenu::build(window, cx, f);
         let parent_menu = cx.entity().downgrade();
         let parent_priority = self.priority;
-        submenu.update(cx, |view, _| {
+        submenu.update(cx, |view, cx| {
             view.parent_menu = Some(parent_menu);
             view.priority = parent_priority + 1;
+            view.set_present_above_native(self.present_above_native, cx);
             view.accessibility_label
                 .get_or_insert_with(|| label.clone());
         });
@@ -997,6 +1036,7 @@ impl PopupMenu {
         menu.scroll_to_checked_frames = SCROLL_TO_CHECKED_FRAMES;
         menu.highlights_checked_item = true;
         *self = f(menu, window, cx);
+        self.sync_submenu_presentation(cx);
         cx.notify();
     }
 
@@ -1925,6 +1965,7 @@ impl PopupMenu {
                 )
                 .when(selected, |this| {
                     let menu = menu.clone();
+                    let above_native = self.present_above_native;
                     let priority = gpui_base::layer_priority(self.priority + 1);
                     let (corner, anchor) = submenu_attachment(LayoutDirection::global(cx).is_rtl());
                     // Built once the item is placed and attached to it, with no
@@ -1938,13 +1979,14 @@ impl PopupMenu {
                                         .attach(submenu_target(item, window.rem_size()), corner)
                                         .anchor(anchor)
                                         .snap_to_window_with_margin(Edges::all(EDGE_PADDING))
-                                        .child(
+                                        .child(menu_layer(
                                             div()
                                                 .id("submenu")
                                                 .test_support()
                                                 .occlude()
                                                 .child(menu),
-                                        ),
+                                            above_native,
+                                        )),
                                 )
                                 .with_priority(priority)
                                 .extend_beyond_window(cx)
@@ -1967,6 +2009,16 @@ impl PopupMenu {
                 }),
         }
     }
+}
+
+fn menu_layer(content: impl IntoElement, above_native: bool) -> AnyElement {
+    #[cfg(not(feature = "gpui-fast"))]
+    if above_native {
+        return gpui::native_overlay(content, gpui::NativeOverlayInput::Region).into_any_element();
+    }
+    #[cfg(feature = "gpui-fast")]
+    let _ = above_native;
+    content.into_any_element()
 }
 
 impl FluentBuilder for PopupMenu {}
@@ -2067,6 +2119,7 @@ impl Render for PopupMenu {
         let parent = cx.entity().downgrade();
         let parent_priority = self.priority;
         let opens_on_checked_item = self.opens_on_checked_item;
+        self.sync_submenu_presentation(cx);
         for item in &self.menu_items {
             if let PopupMenuItem::Submenu { label, menu, .. } = item {
                 // A submenu of a menu that opens on its first item, such as a
@@ -2121,7 +2174,7 @@ impl Render for PopupMenu {
             layout,
         };
 
-        v_flex()
+        let content = v_flex()
             .id("popup-menu")
             .role(Role::Menu)
             .when_some(self.accessibility_label.clone(), |this, label| {
@@ -2195,7 +2248,12 @@ impl Render for PopupMenu {
                 this.vertical_scrollbar(&self.scroll_handle)
             })
             .test_support()
-            .track_focus(&self.focus_handle)
+            .track_focus(&self.focus_handle);
+        // Deferred children already wrap their occluding container above.
+        menu_layer(
+            content,
+            self.present_above_native && self.parent_menu.is_none(),
+        )
     }
 }
 
@@ -2343,6 +2401,71 @@ mod tests {
             child.read_with(cx, |child, cx| child.effective_appearance(cx)),
             Some(child_appearance)
         );
+    }
+
+    #[gpui::test]
+    fn native_menu_subtrees_follow_the_root_across_navigation_and_rebuild(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Host(Entity<PopupMenu>);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().flex().items_start().child(self.0.clone())
+            }
+        }
+        cx.update(crate::init);
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let menu = PopupMenu::build(window, cx, |menu, window, cx| {
+                menu.submenu("Parent", window, cx, |menu, window, cx| {
+                    menu.submenu("Child", window, cx, |menu, _, _| {
+                        menu.item(PopupMenuItem::new("Leaf"))
+                    })
+                })
+                .present_above_native(true)
+            });
+            menu.read(cx).focus_handle.clone().focus(window, cx);
+            Host(menu)
+        });
+        let root = host.read_with(cx, |host, _| host.0.clone());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let child_of = |menu: &Entity<PopupMenu>, cx: &App| {
+            let PopupMenuItem::Submenu { menu, .. } = &menu.read(cx).menu_items[0] else {
+                panic!("missing nested menu");
+            };
+            menu.clone()
+        };
+        let parent = cx.read(|cx| child_of(&root, cx));
+        let child = cx.read(|cx| child_of(&parent, cx));
+        cx.simulate_keystrokes("down");
+        for submenu in [&parent, &child] {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(submenu.read_with(cx, |menu, _| menu.side), Side::Right);
+            cx.simulate_keystrokes("right");
+            cx.update(|window, cx| assert!(submenu.read(cx).focus_handle.is_focused(window)));
+        }
+        for present in [true, false, true] {
+            root.update(cx, |menu, cx| menu.set_present_above_native(present, cx));
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                for menu in [&root, &parent, &child] {
+                    assert_eq!(menu.read(cx).presents_above_native(), present);
+                }
+                assert!(child.read(cx).focus_handle.is_focused(window));
+            });
+        }
+        cx.simulate_keystrokes("left left");
+        cx.update(|window, cx| {
+            assert!(root.read(cx).focus_handle.is_focused(window));
+            root.update(cx, |menu, cx| {
+                menu.rebuild(window, cx, |menu, window, cx| {
+                    let nested = PopupMenu::build(window, cx, |menu, _, _| menu);
+                    assert!(!nested.read(cx).presents_above_native());
+                    menu.item(PopupMenuItem::submenu("New", nested))
+                });
+            });
+            assert!(child_of(&root, cx).read(cx).presents_above_native());
+            assert!(root.read(cx).focus_handle.is_focused(window));
+        });
     }
 
     #[gpui::test]
