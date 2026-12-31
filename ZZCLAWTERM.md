@@ -19,6 +19,18 @@
 | 编辑器与 Markdown | 原子编辑保留前后选区，可订阅视口变化，临时只读可选保留历史。代码块装饰复用正文布局；源码追踪默认关闭，仅暴露已提交解析结果。保留 1.1.0 的测量配置、解析器身份、链接定义和脚注整篇重解析。 |
 | 性能监视器 | `b857e474` 为 `gpui-fps` 增加 `fps_panel` 嵌入式模式。它将 FPS 内容作为普通 in-flow 元素渲染，填充宿主面板并保留宿主背景，避免右侧面板继续显示绝对定位的黑色 HUD。已在 `gpui-fps` crate 通过 37 项单元测试，并完成 ZzClawTerm 应用锁定构建。 |
 
+## 嵌入式帧率面板的字体
+
+原面板在主题配色之外仍强制使用浮动 HUD 的等宽字体和固定字号。
+现在 `fps_panel` 继承宿主字体、回退字体、字号和行高，主读数按窗口 rem
+缩放。空间不足时按指标换行，由宿主提供滚动；浮动 HUD 保留独立的等宽样式。
+
+Linux x86_64：`cargo test --locked -p gpui-fps --lib` 通过 37 项，
+`cargo clippy --locked --no-deps -p gpui-fps --lib --tests`、
+`cargo check --locked -p gpui-fps --no-default-features --features gpui-fast`
+和 `cargo fmt -p gpui-fps -- --check` 通过。Xvfb 中用应用侧栏样式检查了
+12、16、24px 界面字号，覆盖深浅色主题、窄栏换行、滚动、收起和读数切换。
+
 ## 1.1.0 运行时补丁
 
 在 `decb33ab` 上仅将 6 个独立 GPUI 包统一固定到 `6b8fd6c8`，更新同一来源的

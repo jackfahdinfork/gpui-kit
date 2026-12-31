@@ -66,7 +66,8 @@ impl FpsOverlay {
 
     /// Renders the monitor as ordinary in-flow content inside its parent.
     /// Unlike the default overlay mode, this fills the parent and leaves its
-    /// background visible, making it suitable for a docked side panel.
+    /// background visible. Readings inherit the parent's typography and
+    /// the headline scales with the window's rem size.
     pub fn inline(mut self) -> Self {
         self.inline = true;
         self
@@ -99,9 +100,10 @@ impl RenderOnce for FpsOverlay {
                 monitor.set_colors(foreground, muted, good, warn, bad)
             });
         }
+        // Both presentations reuse the same monitor for a window.
+        self.monitor
+            .update(cx, |monitor, _| monitor.set_panel_mode(self.inline));
         if self.inline {
-            self.monitor
-                .update(cx, |monitor, _| monitor.set_panel_mode(true));
             return div().size_full().child(self.monitor);
         }
         let margin = MARGIN;

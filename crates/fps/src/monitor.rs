@@ -629,46 +629,54 @@ impl FpsMonitor {
     /// both flanks open — so the trace stays readable instead of being cut up
     /// by the denser rows below.
     ///
-    /// The figure is centered in a fixed box so neither the unit nor the group
-    /// shifts as the count gains or loses a digit; the two share a bottom edge.
+    /// Only the floating HUD can assume fixed monospace metrics. Center the
+    /// panel's content at its natural width, even when the labels wrap.
     fn render_headline(&self, rate: f32, color: Hsla) -> Div {
         let style = self.style;
+        let panel = self.panel_mode;
+        let show_max = self.headline == Headline::Max;
+        let unit = || {
+            div()
+                .when(!panel, |this| this.w(UNIT_WIDTH))
+                .text_color(style.muted)
+        };
 
         div()
             .relative()
             .overflow_hidden()
             .w_full()
-            .h(HEADLINE_HEIGHT)
+            .when(panel, |this| this.flex_none())
+            .when(!panel, |this| this.h(HEADLINE_HEIGHT))
             .child(self.render_chart())
             .child(
                 div()
                     .flex()
-                    .size_full()
-                    .items_end()
+                    .when(panel, |this| {
+                        this.w_full().min_h_9().flex_wrap().items_center()
+                    })
+                    .when(!panel, |this| this.size_full().items_end())
                     .justify_center()
                     .gap_1()
-                    // The box that balances the unit on the right. Without it
-                    // the unit's own width pushes the figure off center by half
-                    // of it, which reads as misalignment — so the mode marker
-                    // goes here, where it costs no layout and lands where it
-                    // is read: immediately before the figure it qualifies.
+                    // The floating HUD keeps a blank counterweight opposite
+                    // the unit even when the MAX marker is hidden.
+                    .when(!panel || show_max, |this| {
+                        this.child(unit().text_right().when(show_max, |this| this.child("MAX")))
+                    })
                     .child(
                         div()
-                            .w(UNIT_WIDTH)
-                            .text_right()
-                            .text_color(style.muted)
-                            .when(self.headline == Headline::Max, |this| this.child("MAX")),
-                    )
-                    .child(
-                        div()
-                            .w(FIGURE_WIDTH)
+                            .when(panel, |this| {
+                                this.flex_none().text_2xl().line_height(relative(1.25))
+                            })
+                            .when(!panel, |this| {
+                                this.w(FIGURE_WIDTH)
+                                    .text_size(FIGURE_SIZE)
+                                    .line_height(relative(1.))
+                            })
                             .text_center()
-                            .text_size(FIGURE_SIZE)
-                            .line_height(relative(1.))
                             .text_color(color)
                             .child(format!("{rate:.0}")),
                     )
-                    .child(div().w(UNIT_WIDTH).text_color(style.muted).child("FPS")),
+                    .child(unit().child("FPS")),
             )
     }
 }
@@ -714,8 +722,10 @@ impl Render for FpsMonitor {
             } else {
                 style.background.into()
             })
-            .font_family(DEFAULT_FONT)
-            .text_size(TEXT_SIZE)
+            // Embedded readings inherit the host's font, fallbacks, size and line height.
+            .when(!panel_mode, |this| {
+                this.font_family(DEFAULT_FONT).text_size(TEXT_SIZE)
+            })
             .text_color(style.muted)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.compact = !this.compact;
@@ -740,6 +750,7 @@ impl Render for FpsMonitor {
                     // and everything else is dropped, so it sits over the
                     // interface without competing with it.
                     this.items_center()
+                        .when(panel_mode, |this| this.flex_wrap())
                         .gap_1()
                         .px_1p5()
                         .py_0p5()
@@ -747,7 +758,7 @@ impl Render for FpsMonitor {
                         .when(headline == Headline::Max, |this| this.child("MAX"))
                         .child(
                             div()
-                                .w(COMPACT_FIGURE_WIDTH)
+                                .when(!panel_mode, |this| this.w(COMPACT_FIGURE_WIDTH))
                                 .text_right()
                                 .text_color(fps_color)
                                 .child(format!("{rate:.0}")),
@@ -756,13 +767,13 @@ impl Render for FpsMonitor {
                 } else {
                     this.flex_col()
                         .when(panel_mode, |this| {
-                            this.w_full().h_full().px_3().py_3().gap_2()
+                            this.w_full().min_h_full().px_3().py_3().gap_2()
                         })
                         .when(!panel_mode, |this| {
                             this.w(HUD_WIDTH).px_2().py_1p5().rounded(px(4.))
                         })
                         .child(self.render_headline(rate, fps_color))
-                        .child(reading(
+                        .child(self.reading(
                             // The same figure the platform overlay calls its
                             // frame interval: time between presents. Where the
                             // headline says how fast this UI could go, this
@@ -771,9 +782,8 @@ impl Render for FpsMonitor {
                             "INTERVAL",
                             format!("{interval_millis:.1} ms"),
                             style.foreground,
-                            style,
                         ))
-                        .child(reading(
+                        .child(self.reading(
                             "FRAME",
                             format!("{frame_millis:.1} ms"),
                             // Graded against the budget, and the first reading
@@ -782,30 +792,28 @@ impl Render for FpsMonitor {
                             // affordable. It is the one to read when something
                             // feels slow.
                             style.level_color(frame_millis / 1000., budget.as_secs_f32()),
-                            style,
                         ))
-                        .child(reading(
+                        .child(self.reading(
                             // Graded the same way, so the two millisecond rows
                             // read as one measurement seen twice: what a frame
                             // usually costs, and what its slow tail costs.
                             "P95",
                             format!("{percentile_millis:.1} ms"),
                             style.level_color(percentile_millis / 1000., budget.as_secs_f32()),
-                            style,
                         ))
                         .child(
                             // Dropped frames and wasted invalidations share a
                             // row: both count redundant work rather than
                             // measuring a duration, so neither belongs in the
                             // millisecond column above.
-                            row()
-                                .child(pair(
+                            self.row()
+                                .gap_2()
+                                .child(self.pair(
                                     "DROP",
                                     format!("{dropped:.1}%"),
                                     style.level_color(if dropped > 0. { 1. } else { 0. }, 0.5),
-                                    style,
                                 ))
-                                .child(pair(
+                                .child(self.pair(
                                     "INV",
                                     format!("{invalidations:.1}"),
                                     // Ungraded. One per frame is the ideal,
@@ -819,17 +827,15 @@ impl Render for FpsMonitor {
                                     // number is reported and the reading is
                                     // left to whoever knows what to expect.
                                     style.foreground,
-                                    style,
                                 )),
                         )
                         .when_some(
                             resources.and_then(|resources| resources.gpu_percent),
                             |this, gpu| {
-                                this.child(reading(
+                                this.child(self.reading(
                                     "GPU",
                                     format!("{gpu:.1}%"),
                                     style.foreground,
-                                    style,
                                 ))
                             },
                         )
@@ -838,18 +844,17 @@ impl Render for FpsMonitor {
                                 // CPU and memory share a row: both are coarse
                                 // background samples, unlike the per-frame
                                 // numbers.
-                                row()
-                                    .child(pair(
+                                self.row()
+                                    .gap_2()
+                                    .child(self.pair(
                                         "CPU",
                                         format_cpu(resources.cpu_percent),
                                         style.foreground,
-                                        style,
                                     ))
-                                    .child(pair(
+                                    .child(self.pair(
                                         "MEM",
                                         format_bytes(resources.memory_bytes),
                                         style.foreground,
-                                        style,
                                     )),
                             )
                         })
@@ -858,33 +863,33 @@ impl Render for FpsMonitor {
     }
 }
 
-/// A row carrying two [`pair`]s, pushed to either inner edge.
-fn row() -> Div {
-    div().flex().w_full().justify_between().gap_2().py(px(1.))
-}
+impl FpsMonitor {
+    /// Embedded readings can flow onto a second line in a narrow sidebar.
+    /// Keep the value and its unit together when they move below the label.
+    fn row(&self) -> Div {
+        div()
+            .flex()
+            .w_full()
+            .justify_between()
+            .gap_x_2()
+            .py(px(1.))
+            .when(self.panel_mode, |this| this.flex_wrap().whitespace_nowrap())
+    }
 
-/// A `LABEL value` pair kept together, for rows that carry more than one
-/// reading. The label stays muted so it reads as a caption, not as data.
-fn pair(label: &'static str, value: String, value_color: Hsla, style: FpsStyle) -> Div {
-    div()
-        .flex()
-        .gap_1()
-        .child(div().text_color(style.muted).child(label))
-        .child(div().text_color(value_color).child(value))
-}
+    fn pair(&self, label: &'static str, value: String, color: Hsla) -> Div {
+        div()
+            .flex()
+            .gap_x_1()
+            .when(self.panel_mode, |this| this.flex_wrap())
+            .child(div().text_color(self.style.muted).child(label))
+            .child(div().text_color(color).child(value))
+    }
 
-/// One `LABEL … value` row. The value is right aligned against the HUD's inner
-/// edge, so in a monospace font every row's digits line up in a column and
-/// nothing shifts as the readings change width.
-fn reading(label: &'static str, value: String, value_color: Hsla, style: FpsStyle) -> Div {
-    div()
-        .flex()
-        .w_full()
-        .justify_between()
-        .gap_2()
-        .py(px(1.))
-        .child(div().text_color(style.muted).child(label))
-        .child(div().text_color(value_color).child(value))
+    fn reading(&self, label: &'static str, value: String, color: Hsla) -> Div {
+        self.row()
+            .child(div().text_color(self.style.muted).child(label))
+            .child(div().ml_auto().text_color(color).child(value))
+    }
 }
 
 /// A CPU reading on the single core scale, which passes 100 as soon as the
