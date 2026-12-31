@@ -102,6 +102,8 @@ pub fn fps_monitor(window: &mut Window, cx: &mut App) -> FpsOverlay {
 /// The performance monitor as normal in-flow content for a docked panel.
 /// Unlike [`fps_monitor`], this does not absolutely position a dark HUD over
 /// the parent; it fills the parent and preserves the parent's background.
+/// The panel stays expanded on click. Right-click still switches between
+/// the maximum sustainable rate and the observed frame rate.
 pub fn fps_panel(window: &mut Window, cx: &mut App) -> FpsOverlay {
     let window_id = window.window_handle().window_id();
     let existing = cx

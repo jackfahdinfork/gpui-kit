@@ -31,6 +31,17 @@ Linux x86_64：`cargo test --locked -p gpui-fps --lib` 通过 37 项，
 和 `cargo fmt -p gpui-fps -- --check` 通过。Xvfb 中用应用侧栏样式检查了
 12、16、24px 界面字号，覆盖深浅色主题、窄栏换行、滚动、收起和读数切换。
 
+## 嵌入式帧率面板的点击行为
+
+侧栏曾复用浮动 HUD 的左键折叠操作，点击任意读数都会只剩一行 FPS。
+现在仅浮动 HUD 响应左键折叠，侧栏始终展开，右键仍可切换 MAX 和实际帧率。
+同一窗口在两种模式间切换时，侧栏不读取或改写浮窗的折叠偏好。
+
+Linux x86_64：新增的 GPUI 点击测试在修复前复现问题，修复后
+`xvfb-run -a cargo test --locked -p gpui-fps --lib` 全部 38 项通过。
+Clippy、rustfmt 和 `gpui-fast` 编译检查通过。在 Xvfb 窗口以应用侧栏布局
+验证了左键点击后保留完整读数、右键来回切换帧率。
+
 ## 1.1.0 运行时补丁
 
 在 `decb33ab` 上仅将 6 个独立 GPUI 包统一固定到 `6b8fd6c8`，更新同一来源的

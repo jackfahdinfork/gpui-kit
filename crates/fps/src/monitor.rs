@@ -216,7 +216,8 @@ pub struct FpsMonitor {
     show_resources: bool,
     resource_interval: Duration,
     resources: Option<ResourceSample>,
-    compact: bool,
+    /// The floating HUD's preference survives a switch to the always-expanded panel.
+    overlay_compact: bool,
     /// Upper bound of the chart's y axis, in seconds.
     axis_max: f32,
     /// Renders so far, which is how the clock tells a shown HUD from a hidden
@@ -276,7 +277,7 @@ impl FpsMonitor {
             show_resources: true,
             resource_interval: DEFAULT_RESOURCE_INTERVAL,
             resources: None,
-            compact: false,
+            overlay_compact: false,
             axis_max: frame_budget.as_secs_f32() * 2.,
             frames_rendered: 0,
             clock: None,
@@ -287,6 +288,10 @@ impl FpsMonitor {
 
     pub(crate) fn set_panel_mode(&mut self, panel_mode: bool) {
         self.panel_mode = panel_mode;
+    }
+
+    fn is_compact(&self) -> bool {
+        !self.panel_mode && self.overlay_compact
     }
 
     pub(crate) fn set_colors(
@@ -706,7 +711,6 @@ impl Render for FpsMonitor {
         // units would just say the same thing louder.
         let fps_color = style.foreground;
         let resources = self.resources.filter(|_| self.show_resources);
-        let compact = self.compact;
         let headline = self.headline;
         let panel_mode = self.panel_mode;
         let rate = match headline {
@@ -722,15 +726,16 @@ impl Render for FpsMonitor {
             } else {
                 style.background.into()
             })
-            // Embedded readings inherit the host's font, fallbacks, size and line height.
+            // Only the floating HUD needs to shrink out of the way of other content.
             .when(!panel_mode, |this| {
-                this.font_family(DEFAULT_FONT).text_size(TEXT_SIZE)
+                this.font_family(DEFAULT_FONT)
+                    .text_size(TEXT_SIZE)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.overlay_compact = !this.overlay_compact;
+                        cx.notify();
+                    }))
             })
             .text_color(style.muted)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.compact = !this.compact;
-                cx.notify();
-            }))
             // The `MAX` marker is what says which of the two the figure is.
             .on_mouse_down(
                 MouseButton::Right,
@@ -744,13 +749,12 @@ impl Render for FpsMonitor {
                 }),
             )
             .map(|this| {
-                if compact {
+                if self.is_compact() {
                     // Collapsed, the HUD is one small tag: the figure drops to
                     // the same size as its unit, the box shrinks to the text,
                     // and everything else is dropped, so it sits over the
                     // interface without competing with it.
                     this.items_center()
-                        .when(panel_mode, |this| this.flex_wrap())
                         .gap_1()
                         .px_1p5()
                         .py_0p5()
@@ -758,7 +762,7 @@ impl Render for FpsMonitor {
                         .when(headline == Headline::Max, |this| this.child("MAX"))
                         .child(
                             div()
-                                .when(!panel_mode, |this| this.w(COMPACT_FIGURE_WIDTH))
+                                .w(COMPACT_FIGURE_WIDTH)
                                 .text_right()
                                 .text_color(fps_color)
                                 .child(format!("{rate:.0}")),
@@ -964,6 +968,37 @@ mod tests {
             // the chart scaled for 60Hz frames.
             assert_eq!(monitor.axis_max, budget.as_secs_f32() * 2.);
         });
+    }
+
+    #[gpui::test]
+    fn only_the_floating_hud_collapses_on_click(cx: &mut TestAppContext) {
+        let (monitor, cx) =
+            cx.add_window_view(|window, cx| FpsMonitor::new(window, cx).show_resources(false));
+        let show = |panel, cx: &mut gpui::VisualTestContext| {
+            monitor.update(cx, |monitor, _| monitor.set_panel_mode(panel));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let at = point(px(20.), px(20.));
+        show(true, cx);
+        cx.simulate_click(at, Default::default());
+        assert!(!monitor.read_with(cx, |monitor, _| monitor.is_compact()));
+        cx.simulate_mouse_down(at, MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Default::default());
+        assert_eq!(
+            monitor.read_with(cx, |monitor, _| monitor.headline),
+            Headline::Observed
+        );
+
+        show(false, cx);
+        cx.simulate_click(at, Default::default());
+        assert!(monitor.read_with(cx, |monitor, _| monitor.is_compact()));
+
+        // Reusing the monitor in a panel must not inherit or reset the HUD's choice.
+        show(true, cx);
+        assert!(!monitor.read_with(cx, |monitor, _| monitor.is_compact()));
+        cx.simulate_click(at, Default::default());
+        show(false, cx);
+        assert!(monitor.read_with(cx, |monitor, _| monitor.is_compact()));
     }
 
     #[gpui::test]
